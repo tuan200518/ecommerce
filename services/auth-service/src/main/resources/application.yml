@@ -12,6 +12,23 @@ spring:
     open-in-view: false
     hibernate:
       ddl-auto: update
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 1s
+  mail:
+    host: ${SMTP_HOST:}
+    port: ${SMTP_PORT:1025}
+    username: ${SMTP_USERNAME:}
+    password: ${SMTP_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${SMTP_AUTH:false}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:false}
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9094}
     producer:
@@ -19,18 +36,36 @@ spring:
 
 shop:
   jwt:
-    # Bắt buộc ghi đè bằng biến môi trường JWT_SECRET khi triển khai thật (>= 32 ký tự)
-    secret: ${JWT_SECRET:change-me-please-this-is-a-dev-only-secret-0123456789}
-    ttl: ${JWT_TTL:PT8H}
+    # Không có giá trị mặc định: thiếu JWT_SECRET (>= 32 ký tự) thì service từ chối khởi động
+    secret: ${JWT_SECRET:}
+    # Access token sống ngắn; trình duyệt tự làm mới bằng refresh token (cookie HttpOnly)
+    ttl: ${JWT_TTL:PT15M}
   auth:
     # Sai mật khẩu N lần liên tiếp → tạm khóa đăng nhập (chống dò mật khẩu theo tài khoản)
     max-failed-logins: ${AUTH_MAX_FAILED_LOGINS:5}
     lock-duration: ${AUTH_LOCK_DURATION:PT5M}
+    refresh-ttl: ${AUTH_REFRESH_TTL:P7D}
+    session-max-age: ${AUTH_SESSION_MAX_AGE:P30D}
+    cookie-secure: ${AUTH_COOKIE_SECURE:false}
+    # Khóa AES-256 (base64) mã hóa bí mật TOTP; trống = không cho bật MFA
+    mfa-key: ${MFA_KEY:}
+    # Vai trò bắt buộc dùng MFA, vd. ADMIN,ANALYST (trống = tự nguyện)
+    mfa-required-roles: ${AUTH_MFA_REQUIRED_ROLES:}
+    public-url: ${PUBLIC_URL:http://localhost:3000}
+    mail-from: ${AUTH_MAIL_FROM:no-reply@shop.local}
+    # Khách ảo của simulator đăng ký liên tục – không gửi email xác minh cho họ
+    mail-skip-pattern: ${AUTH_MAIL_SKIP_PATTERN:^(sim|sus)\.\d+\.\d+@shop\.local$}
   seed:
     enabled: ${SEED_DATA:true}
     demo-customers: ${SEED_CUSTOMERS:50}
 
 management:
+  health:
+    # SMTP / Redis lỗi không làm auth-service "DOWN" (đăng nhập vẫn chạy)
+    mail:
+      enabled: false
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:

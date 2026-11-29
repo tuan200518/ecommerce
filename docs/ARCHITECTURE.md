@@ -163,7 +163,7 @@ Kết quả ghi lên `analytics-events` → `AnalyticsEventsConsumer` cập nh�
 
 ## 6. Bảo mật
 
-- Mật khẩu băm BCrypt; JWT HS256 (`JWT_SECRET` dùng chung Auth ↔ Gateway, cấu hình qua biến môi trường).
+- Mật khẩu băm BCrypt; JWT HS256 (`JWT_SECRET` chỉ cấp cho Auth và Gateway, bắt buộc đặt – xem mục 11).
 - SSE dùng `?access_token=` vì `EventSource` không gửi được header; Gateway chấp nhận cả hai cách.
 - Gateway: route công khai (đăng nhập, đăng ký, xem sản phẩm/danh mục, tồn kho khả dụng, đánh giá/hỏi đáp, kiểm tra mã giới thiệu, danh mục phần thưởng, flash sale & voucher công khai); `/api/analytics/**` chỉ cho nhân viên; `/api/auth/users/**` và `/api/audit/**` chỉ ADMIN; `/api/fraud/**` ADMIN/ANALYST; `/api/reviews/admin/**` ADMIN/PRODUCT_MANAGER; `/api/promotions/admin/**` ADMIN/PRODUCT_MANAGER/ANALYST (service chỉ cho ADMIN/PRODUCT_MANAGER ghi); `/api/shipments/**` nhân viên, riêng `/api/shipments/orders/**` cho chủ đơn (service kiểm tra quyền sở hữu).
 - **Rate limit** ([`RateLimitFilter`](../services/api-gateway/src/main/java/com/shop/gateway/ratelimit/RateLimitFilter.java), chạy sau JWT filter): cửa sổ cố định 1 phút, bộ đếm trong Redis (đúng khi chạy nhiều instance Gateway). Đăng nhập/đăng ký theo IP, đặt hàng và báo giá voucher theo người dùng (chống bot gom flash sale, chống dò mã), còn lại theo người dùng hoặc IP. Redis lỗi → cho qua (fail-open) để không làm sập cửa hàng.
@@ -275,7 +275,7 @@ flowchart LR
     N --> EM[Email SMTP<br/>mặc định Mailpit]
 ```
 
-- **Alertmanager** ([`alertmanager.yml`](../infra/alertmanager/alertmanager.yml)) gom cảnh báo theo `alertname + service/application/rule/type`, chờ 30 giây (10 giây với `critical`) để gộp, nhắc lại sau 4 giờ (1 giờ với `critical`), gửi cả thông báo **đã khôi phục**. `ServiceDown` chặn các cảnh báo warning/info của cùng service để tránh "bão" tin nhắn; mọi `ServiceDown` gom chung một nhóm và luật chỉ bật sau 3 phút (18 JVM cần 1–2,5 phút để khởi động) → khởi động lại cả hệ thống không còn gửi hàng chục email. notification-service cũng gộp mọi cảnh báo trong một webhook thành **một** tin nhắn liệt kê từng đối tượng.
+- **Alertmanager** ([`alertmanager.yml`](../infra/alertmanager/alertmanager.yml)) gom cảnh báo theo `alertname + service/application/rule/type`, chờ 30 giây (10 giây với `critical`) để gộp, nhắc lại sau 4 giờ (1 giờ với `critical`), gửi cả thông báo **đã khôi phục**. `ServiceDown` chặn các cảnh báo warning/info của cùng service để tránh "bão" tin nhắn; mọi `ServiceDown` gom chung một nhóm và luật chỉ bật sau 3 phút (19 JVM cần 1–2,5 phút để khởi động) → khởi động lại cả hệ thống không còn gửi hàng chục email. notification-service cũng gộp mọi cảnh báo trong một webhook thành **một** tin nhắn liệt kê từng đối tượng.
 - **notification-service** ([`AlertRelayService`](../services/notification-service/src/main/java/com/shop/notification/alerting/AlertRelayService.java)) định dạng nội dung tiếng Việt (mức độ, đối tượng, thời điểm theo giờ Việt Nam, link Grafana), tạo thông báo trong ứng dụng cho mọi ADMIN **không qua Kafka** (cảnh báo vẫn đến khi Kafka gặp sự cố), rồi gửi tới từng kênh đã cấu hình. Lỗi một kênh chỉ được ghi lại (`alert_events.deliveries`, metric `shop_alerting_deliveries_total{channel,result}` → cảnh báo `AlertDeliveryFailing`), webhook vẫn trả 200 để Alertmanager không gửi lại gây trùng ở các kênh đã nhận.
 - Kênh cấu hình bằng biến môi trường (`ALERT_SLACK_WEBHOOK_URL`, `ALERT_DISCORD_WEBHOOK_URL`, `ALERT_TELEGRAM_BOT_TOKEN` + `ALERT_TELEGRAM_CHAT_ID`, `ALERT_EMAIL_TO` + `SMTP_*`); để trống = tắt. Mặc định email đi vào **Mailpit** (hộp thư giả lập, không gửi ra Internet).
 - **Cảnh báo nghiệp vụ** của Kafka Streams (đơn tăng đột biến, thanh toán lỗi, tồn kho thấp, đơn nghi gian lận) được đếm thành `shop_analytics_alerts_total{type,severity}` khi Dashboard nhận cảnh báo mới (bỏ qua khi đọc lại topic lúc khởi động) → luật `BusinessAlert` → cùng đường đi ra email/chat.
@@ -349,7 +349,56 @@ Giới hạn: một instance tính trên toàn bộ danh mục trong bộ nhớ 
 
 Trước đây mỗi lần khởi động, `AnalyticsEventsConsumer` đọc lại **toàn bộ** `analytics-events` (lớn dần theo thời gian, mỗi message một lệnh upsert) → Dashboard mất vài phút mới có số liệu mới nhất. Nay:
 
-1. `DashboardState` ghi nhận offset cuối đã áp dụng của từng partition; `DashboardSnapshotStore` mỗi 15 giây (và khi tắt) lưu trạng thái + offset + id của topic vào bảng `dashboard_snapshot` (JSON) – chụp dưới cùng một khóa nên luôn khớp nhau.
+1. `DashboardState` ghi nhận offset cuối đã áp dụng của từng partition; `DashboardSnapshotStore` mỗi 15 giây (và khi tắt) lưu trạng thái + offset + id của topic vào bảng `dashboard_snapshot` (JSON). Trạng thái được áp dụng trước rồi mới ghi nhận offset, nên snapshot chụp giữa hai bước chỉ khiến một message được đọc lại (áp dụng idempotent), không bao giờ bỏ sót.
 2. Khởi động: nạp snapshot trước khi listener chạy → Dashboard có số liệu ngay; khi được gán partition, consumer `seek` tới offset + 1, chỉ đọc phần phát sinh sau snapshot.
 3. An toàn: partition chưa có trong snapshot, topic bị tạo lại (id khác), snapshot hỏng hoặc khác định dạng → dựng lại từ đầu như cũ. Message chồng lấn được áp dụng idempotent. Tắt bằng `DASHBOARD_SNAPSHOT_ENABLED=false`.
+
+## 11. Bảo mật và độ tin cậy (Ecommerce 2.4)
+
+### Phiên đăng nhập và thu hồi token
+
+```mermaid
+sequenceDiagram
+    participant B as Trình duyệt
+    participant G as Gateway
+    participant A as Auth Service
+    participant R as Redis
+    B->>A: đăng nhập
+    A-->>B: access token 15 phút (bộ nhớ) + refresh token (cookie HttpOnly, SameSite=Strict)
+    B->>G: API + access token (mang sid)
+    G->>R: phiên sid bị thu hồi chưa?
+    G-->>B: 401 nếu đã thu hồi
+    B->>A: POST /refresh (cookie)
+    A-->>B: access token mới, refresh token xoay vòng
+    Note over A,R: đăng xuất / đổi mật khẩu / khóa / đổi vai trò → CSDL + Redis
+```
+
+- **CSDL là nguồn sự thật** (`user_sessions`, chỉ lưu bản băm của refresh token). Redis chỉ báo cho Gateway các phiên bị thu hồi trong 16 phút gần nhất; `RevocationPublisher.Resync` ghi lại mỗi 15 giây nên Redis lỗi hoặc khởi động lại vẫn tự hồi phục.
+- **Redis lỗi**: khách vẫn được phục vụ (rủi ro tối đa 15 phút), nhân viên bị từ chối 503; cảnh báo `RevocationCheckFailing`.
+- **Chống trộm refresh token**: token cũ bị dùng lại sau 30 giây ân hạn (dành cho nhiều tab) → thu hồi cả phiên + audit.
+- **SSE**: Gateway cắt luồng khi token hết hạn hoặc phiên bị thu hồi (kiểm tra lại mỗi 15 giây). Token trên URL chỉ được nhận ở đường dẫn `.../stream`, bị gỡ trước khi chuyển tiếp, và Nginx không ghi query string vào log.
+- Đây là ngoại lệ có chủ đích của nguyên tắc "service chỉ giao tiếp qua Kafka": thu hồi cần hiệu lực tức thì và Gateway không có Kafka consumer.
+
+### Mật khẩu, email, MFA
+
+- Mọi lần sai (mật khẩu, mã MFA, mật khẩu hiện tại) cộng vào **một** bộ đếm, tăng nguyên tử trong SQL; mật khẩu đúng chưa đặt lại bộ đếm cho tới khi qua MFA – nếu không, kẻ biết mật khẩu dò mã MFA không giới hạn.
+- TOTP (RFC 6238): bí mật mã hóa AES-256-GCM bằng `MFA_KEY` (ngoài CSDL, gắn với từng tài khoản); mỗi mã và mỗi mã khôi phục dùng một lần. `AUTH_MFA_REQUIRED_ROLES` bắt buộc theo vai trò: chưa thiết lập thì token chỉ có vai trò tạm `MFA_SETUP`.
+- Email chứa token được auth-service **gửi thẳng qua SMTP**, không qua Kafka: nếu phát sự kiện, token sẽ nằm dạng rõ trong outbox và topic. Token nằm sau dấu `#` nên không lên máy chủ; link dùng `PUBLIC_URL`, không theo header Host.
+- Audit thất bại ghi trong cùng transaction (`recordFailureInTransaction`). Trước đó mỗi lần đăng nhập sai giữ một kết nối và xin kết nối thứ hai: vài lần sai đồng thời làm cạn pool 5 kết nối và treo auth-service.
+
+### Bí mật và bề mặt mạng
+
+- Không còn mật khẩu / secret mặc định: `docker compose` từ chối chạy khi thiếu, `JwtService` từ chối giá trị mẫu. `scripts/init-env` sinh `.env` và đồng bộ mật khẩu vào volume PostgreSQL / Grafana đã có.
+- `docker-compose.yml` chỉ publish website (3000). Cổng cho máy phát triển (CSDL, Kafka, Grafana… trên 127.0.0.1) nằm ở `docker-compose.dev.yml`, nạp qua `COMPOSE_FILE` trong `.env`.
+- Nginx ở mạng `edge`, chỉ thấy Gateway. **Chỉ trọn vẹn khi không nạp file dev**: Docker cho mọi mạng đi vào cổng đã publish của container, kể cả khi chỉ publish ra 127.0.0.1.
+- **Còn lại**: Kafka trong mạng Docker chưa xác thực, mọi service dùng chung một tài khoản PostgreSQL; service phía sau tin header `X-User-*`. Ai chiếm được một container nội bộ vẫn giả mạo được service khác. Chạy thật cần thêm SASL/ACL, tài khoản CSDL riêng và HTTPS phía trước cổng 3000.
+
+### Sao lưu
+
+Container `backup` ([`backup.sh`](../infra/backup/backup.sh)) mỗi 24 giờ `pg_dump` mọi database vào `backups/`, kiểm tra checksum, **khôi phục thử từng file**, rồi mới xoay vòng (giữ 7 bản). Chỉ số `shop_backup_*` + cảnh báo `BackupFailing`, `BackupTooOld`, `BackupMetricsMissing`. Bản sao lưu nằm **cùng máy**: cần chép ra nơi khác để chống hỏng ổ đĩa.
+
+### Dọn dữ liệu và CI
+
+- `ProcessedEventCleaner` (service-support) xóa dấu "đã xử lý" quá 30 ngày; từ chối cấu hình dưới 15 ngày vì phải dài hơn thời gian Kafka giữ message.
+- GitHub Actions ([`ci.yml`](../.github/workflows/ci.yml)): toàn bộ test kèm PostgreSQL thật, **báo đỏ nếu có test bị bỏ qua**, typecheck + build frontend, kiểm tra cấu hình, cổng mở, sao lưu → khôi phục.
 

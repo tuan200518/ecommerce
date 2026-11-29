@@ -1,24 +1,41 @@
 # REST API (qua API Gateway `http://localhost:8080`)
 
-Xác thực: `Authorization: Bearer <accessToken>` (lấy từ `/api/auth/login`). Với SSE dùng `?access_token=<token>`.
+Xác thực: `Authorization: Bearer <accessToken>` (lấy từ `/api/auth/login`). Access token sống 15 phút; hết hạn thì gọi `POST /api/auth/refresh` (refresh token trong cookie HttpOnly `shop_rt`) hoặc đăng nhập lại. `?access_token=<token>` chỉ được chấp nhận ở các đường dẫn SSE (`.../stream`).
 Mọi response có header `X-Correlation-Id` (xem cuối trang). Lỗi trả về dạng RFC 7807 `application/problem+json`: `{ "status": 400, "detail": "...", "errors": { "field": "..." } }`.
 Danh sách phân trang: `{ content, page, size, totalElements, totalPages }`.
 
-**Rate limit** (Gateway, cửa sổ 1 phút, đếm qua Redis): đăng nhập 300/IP, đăng ký 100/IP, `POST /api/orders` 20/người dùng, `POST /api/promotions/quote` 60/người dùng, còn lại 3000/người dùng (hoặc /IP nếu chưa đăng nhập). Mọi response có `X-RateLimit-Limit` / `X-RateLimit-Remaining`; vượt giới hạn → **429** kèm `Retry-After` (giây). Chỉnh bằng biến `RATE_LIMIT_*`, tắt bằng `RATE_LIMIT_ENABLED=false`.
+**Rate limit** (Gateway, cửa sổ 1 phút, đếm qua Redis): đăng nhập 300/IP, đăng ký 100/IP, `POST /api/orders` 20/người dùng, `POST /api/promotions/quote` 60/người dùng, `POST /api/recommendations/clicks` 60, mã MFA / quên / đặt lại mật khẩu / xác minh email 20/IP, đổi mật khẩu và thiết lập MFA 10/người dùng, còn lại 3000/người dùng (hoặc /IP nếu chưa đăng nhập). Mọi response có `X-RateLimit-Limit` / `X-RateLimit-Remaining`; vượt giới hạn → **429** kèm `Retry-After` (giây). Chỉnh bằng biến `RATE_LIMIT_*`, tắt bằng `RATE_LIMIT_ENABLED=false`.
 
 ## Auth – `auth-service`
 
 | Method | Path | Quyền | Mô tả |
 |---|---|---|---|
-| POST | `/api/auth/register` | công khai | `{email, password, fullName}` → token |
-| POST | `/api/auth/login` | công khai | `{email, password}` → `{accessToken, expiresIn, user}` |
-| POST | `/api/auth/logout` | công khai | Client xóa token (JWT stateless) |
+| POST | `/api/auth/register` | công khai | `{email, password, fullName}` → token. Mật khẩu 8–72 ký tự, gồm chữ và số; gửi email xác minh |
+| POST | `/api/auth/login` | công khai | `{email, password}` → `{accessToken, expiresIn, user, mfaSetupRequired}` + cookie `shop_rt`. Tài khoản bật MFA: `accessToken: null`, kèm `mfaToken` |
+| POST | `/api/auth/login/mfa` | công khai | `{mfaToken, code}` (mã 6 số hoặc mã khôi phục) → như đăng nhập. `mfaToken` sống 5 phút, tối đa 5 lượt thử, dùng một lần |
+| POST | `/api/auth/refresh` | cookie | Đổi access token mới, xoay vòng refresh token. Dùng lại refresh token cũ → thu hồi phiên |
+| POST | `/api/auth/logout` | công khai | Thu hồi phiên ở máy chủ: access token còn hạn cũng mất hiệu lực |
+| GET | `/api/auth/sessions` | đăng nhập | Thiết bị đang đăng nhập |
+| DELETE | `/api/auth/sessions/{id}` | đăng nhập | Đăng xuất một thiết bị của mình |
+| POST | `/api/auth/sessions/revoke-others` | đăng nhập | Đăng xuất mọi thiết bị khác |
+| POST | `/api/auth/password/change` | đăng nhập | `{currentPassword, newPassword}`; đăng xuất thiết bị khác |
+| POST | `/api/auth/password/forgot` | công khai | `{email}` → luôn **202** dù email có tồn tại hay không |
+| POST | `/api/auth/password/reset` | công khai | `{token, password}`; link 30 phút, dùng một lần; đăng xuất mọi thiết bị, không bỏ qua MFA |
+| POST | `/api/auth/email/verify` | công khai | `{token}` |
+| POST | `/api/auth/email/resend` | đăng nhập | Gửi lại email xác minh (tối đa một email mỗi phút) |
+| GET | `/api/auth/mfa/status` | đăng nhập | `{enabled, required, recoveryCodesLeft}` |
+| POST | `/api/auth/mfa/setup` | đăng nhập | `{password}` → `{secret, otpauthUri, qrPath, qrSize}` (chưa có hiệu lực) |
+| POST | `/api/auth/mfa/enable` | đăng nhập | `{code}` → 10 mã khôi phục, chỉ hiển thị một lần |
+| POST | `/api/auth/mfa/disable` | đăng nhập | `{password, code}`; vai trò bắt buộc MFA → 403 |
+| POST | `/api/auth/users/{id}/mfa/reset` | ADMIN | Gỡ MFA cho người khác (mất điện thoại) |
 | GET | `/api/auth/me` | đăng nhập | Thông tin tài khoản |
 | GET | `/api/auth/users?q=&page=` | ADMIN | Danh sách tài khoản |
 | PUT | `/api/auth/users/{id}/roles` | ADMIN | `{roles: ["CUSTOMER","ANALYST"]}` |
 | PUT | `/api/auth/users/{id}/status` | ADMIN | `{enabled: false}` khóa tài khoản |
 
-Sai mật khẩu 5 lần liên tiếp (`AUTH_MAX_FAILED_LOGINS`) → tài khoản bị **tạm khóa** 5 phút (`AUTH_LOCK_DURATION`): `POST /api/auth/login` trả **423 Locked** kể cả khi nhập đúng mật khẩu. Email không tồn tại và sai mật khẩu trả cùng thông báo 401. Mọi lần đăng nhập thất bại, đổi vai trò, khóa/mở khóa đều được ghi Nhật ký kiểm toán.
+Khóa tài khoản, đổi vai trò, gỡ MFA → mọi phiên của người đó bị thu hồi ngay.
+
+Sai mật khẩu hoặc mã MFA (chung một bộ đếm) 5 lần liên tiếp (`AUTH_MAX_FAILED_LOGINS`) → tài khoản bị **tạm khóa** 5 phút (`AUTH_LOCK_DURATION`): `POST /api/auth/login` trả **423 Locked** kể cả khi nhập đúng mật khẩu. Email không tồn tại và sai mật khẩu trả cùng thông báo 401. Mọi lần đăng nhập thất bại, đổi vai trò, khóa/mở khóa đều được ghi Nhật ký kiểm toán.
 
 ## User – `user-service`
 
@@ -208,7 +225,7 @@ Mọi API gợi ý là **công khai**; gửi kèm token thì nhận gợi ý cá
 | GET | `/api/recommendations/products/{id}/bought-together?limit=4` | công khai | "Thường được mua cùng" (đơn đã thanh toán); rỗng nếu chưa có dữ liệu |
 | GET | `/api/recommendations/cart?productIds=1,2&limit=6` | công khai | "Có thể bạn cũng cần" cho giỏ hàng, bổ sung bằng sản phẩm thịnh hành |
 | GET | `/api/recommendations/trending?limit=12&categoryId=` | công khai | Xem + 3×giỏ + 5×mua theo ngày, chu kỳ bán rã 2 ngày, 7 ngày gần nhất |
-| POST | `/api/recommendations/clicks` | công khai | `{placement, productId}` → **202**. Đo CTR; khách đã đăng nhập mua sản phẩm đã bấm trong 24 giờ → tính chuyển đổi cho vị trí đó |
+| POST | `/api/recommendations/clicks` | công khai | `{placement, productId}` → **202**; sản phẩm không tồn tại / ngừng bán → 400; bấm lặp trong 30 phút chỉ tính một lần. Đo CTR; khách đã đăng nhập mua sản phẩm đã bấm trong 24 giờ → tính chuyển đổi cho vị trí đó |
 | GET | `/api/recommendations/admin/stats?days=7` | ADMIN, ANALYST, PRODUCT_MANAGER | Theo vị trí: lượt gọi, hiển thị, bấm, CTR, đơn, tỷ lệ chuyển đổi, doanh thu; theo ngày; tình trạng mô hình; top cặp mua cùng |
 | GET | `/api/recommendations/admin/users/{userId}?limit=12` | ADMIN, ANALYST, PRODUCT_MANAGER | Giải thích: sản phẩm đã tương tác (trọng số), danh mục quan tâm, từ khóa đã tìm + danh sách "Dành cho bạn" của khách (không tính vào thống kê) |
 

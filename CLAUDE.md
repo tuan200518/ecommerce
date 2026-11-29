@@ -11,13 +11,15 @@ Code comments, log messages, and user-facing error strings are written in **Viet
 ## Commands
 
 ```bash
+# First time: generate .env with random secrets (compose refuses to start without them; safe to re-run)
+powershell -ExecutionPolicy Bypass -File scripts/init-env.ps1      # or: bash scripts/init-env.sh
 # Full stack (frontend :3000, gateway :8080, Kafka UI :8090, Postgres host port 5433,
-#             Grafana :3001 admin/admin, Prometheus 127.0.0.1:9090, Alertmanager 127.0.0.1:9093,
+#             Grafana :3001 admin/GRAFANA_PASSWORD from .env, Prometheus 127.0.0.1:9090, Alertmanager 127.0.0.1:9093,
 #             Mailpit (alert e-mails) 127.0.0.1:8025)
 docker compose up -d --build
 docker compose down            # add -v to wipe data
 
-# Backend build + all tests (no Docker needed; FlashSalePostgresTest auto-skips without Docker)
+# Backend build + all tests (*PostgresTest classes need Docker and auto-skip without it)
 mvn clean install
 mvn test
 
@@ -33,6 +35,7 @@ docker compose up -d postgres redis kafka kafka-ui
 mvn -pl services/order-service spring-boot:run
 # Defaults expect Postgres on 5432; Docker publishes 5433, so override DB_URL, e.g. (PowerShell):
 #   $env:DB_URL="jdbc:postgresql://localhost:5433/order_db"
+# and load secrets from .env (DB_PASSWORD=POSTGRES_PASSWORD, REDIS_PASSWORD; JWT_SECRET for auth/gateway) – see README
 # Kafka from host is localhost:9094 (the default in application.yml)
 
 # Frontend (Node 20+); Vite dev server on :5173 proxies /api → VITE_GATEWAY_URL (default localhost:8080)
@@ -71,7 +74,7 @@ Seeded logins: `admin@shop.local / Admin@123`, `customer@shop.local / Customer@1
 `messaging/*Listeners.java` holds thin `@KafkaListener(id = "<service>.<topic>", topics = Topics.X)` methods — the `id` is the consumer group id. They delegate to a `@Transactional` handler that switches on `env.eventType()`, wraps side-effecting branches in `guard.firstTime(env, CONSUMER)`, and emits follow-up events via `OutboxService` in the same transaction. Listener concurrency is 3 (= partition count).
 
 ### Security
-API Gateway (`services/api-gateway`) validates the JWT (header or `?access_token=` for SSE/EventSource), **strips any client-supplied `X-User-*` headers**, then sets `X-User-Id / X-User-Email / X-User-Roles` for downstream services. Public routes and role-gated prefixes are defined in `AccessPolicy.java`; route → service mapping is in `ApiGatewayApplication.routes()`. Services re-check fine-grained permissions themselves (defense in depth). `JWT_SECRET` is shared by auth-service and the gateway.
+API Gateway (`services/api-gateway`) validates the JWT (header, or `?access_token=` on `GET …/stream` only), rejects revoked sessions (see 2.4), **strips any client-supplied `X-User-*` / `X-Session-Id` headers**, then sets `X-User-Id / X-User-Email / X-User-Roles / X-Session-Id` for downstream services. Public routes and role-gated prefixes are defined in `AccessPolicy.java`; route → service mapping is in `ApiGatewayApplication.routes()`. Services re-check fine-grained permissions themselves (defense in depth). `JWT_SECRET` is shared by auth-service and the gateway.
 
 ### Order saga (orchestrated by order-service)
 `POST /api/orders` saves a `PENDING` order (total includes a shipping fee: free from 500k, else 30k) + `OrderCreated` outbox row and returns 202. Two things then happen in parallel and may arrive in any order:
@@ -97,7 +100,7 @@ The order moves to `AWAITING_PAYMENT` (emitting `PaymentRequested` with the disc
 - **auth-service**: N consecutive bad passwords → temporary lock (423), `shop.auth.max-failed-logins` / `lock-duration`.
 - **Metrics**: `MetricsEnvironmentPostProcessor` tags every metric with `application` and enables latency histograms; custom meters `shop.outbox.pending`, `shop.kafka.dlt`, `shop.gateway.rate.limited`, `shop.auth.logins`, `shop.promotion.*`. Alert rules in `infra/prometheus/alerts.yml`, Grafana dashboard provisioned from `infra/grafana/`.
 ### Ecommerce 2.2 (alerting, support)
-- **Alert routing**: Prometheus → Alertmanager ([infra/alertmanager/alertmanager.yml](infra/alertmanager/alertmanager.yml), groups/dedups/inhibits) → webhook `POST /internal/alerts` on notification-service (Bearer `ALERT_WEBHOOK_TOKEN`, must match the inline token in alertmanager.yml; not routed by the gateway). `AlertRelayService` creates an in-app ADMIN notification (directly, not via Kafka) and fans out to `AlertChannels` (Slack/Discord/Telegram/email, each enabled only when its `ALERT_*`/`SMTP_*` env is set; email defaults to Mailpit). Channel failures are recorded, never rethrown. Business alerts reach Alertmanager via the `shop_analytics_alerts_total` counter (incremented only for *recent* alerts, since the dashboard consumer may re-read old analytics-events).
+- **Alert routing**: Prometheus → Alertmanager ([infra/alertmanager/alertmanager.yml](infra/alertmanager/alertmanager.yml), groups/dedups/inhibits) → webhook `POST /internal/alerts` on notification-service (Bearer `ALERT_WEBHOOK_TOKEN` from .env, mounted into Alertmanager as a compose secret; not routed by the gateway). `AlertRelayService` creates an in-app ADMIN notification (directly, not via Kafka) and fans out to `AlertChannels` (Slack/Discord/Telegram/email, each enabled only when its `ALERT_*`/`SMTP_*` env is set; email defaults to Mailpit). Channel failures are recorded, never rethrown. Business alerts reach Alertmanager via the `shop_analytics_alerts_total` counter (incremented only for *recent* alerts, since the dashboard consumer may re-read old analytics-events).
 - **support-service** (8098, Java package `com.shop.helpdesk` — `com.shop.support` belongs to the service-support lib): tickets linked to the customer's own orders (validated against an `order_refs` read-model), SSE chat via `SupportHub` (push after commit, single instance), SLA by priority with one-time breach notification + `shop_support_tickets_overdue` gauge, auto-close of resolved tickets. New role `SUPPORT_AGENT` (in `Roles.ALL`, gateway `STAFF`, frontend `STAFF_ROLES`); `AccountSeeder` creates `support@shop.local` even on existing databases.
 - promotion-service emits `PromotionReleased` on cancel so analytics can show *net* promotion discount.
 - Gateway `UpstreamUnavailableFilter` turns connection-refused/timeouts into 503 problem+json ("đang khởi động") instead of SCG's default 500 — expected for 1–5 min after `docker compose up`.
@@ -110,6 +113,16 @@ The order moves to `AWAITING_PAYMENT` (emitting `PaymentRequested` with the disc
 - **Kafka retention vs. new services**: product-events older than the broker retention (7 days) are gone, so a new service reading from the beginning would see no catalog. product-service's `CatalogRepublisher` re-publishes every product as `ProductUpdated`/`ProductDiscontinued` on startup and every `CATALOG_REPUBLISH_INTERVAL` (24h); all product-events consumers treat these as idempotent upserts (inventory also re-emits `StockUpdated`).
 - Recommendation writes lock rows in one global order (`rec_daily` → `rec_product_stats` → `rec_pairs`, ascending ids) — without it, orders with the same product pair on different partitions deadlocked in PostgreSQL (H2 tests don't show this).
 - **Dashboard snapshot**: `DashboardSnapshotStore` saves `DashboardState.export()` (state + last applied offset per partition + analytics-events topic id) to `dashboard_snapshot` every 15s and on shutdown; on startup it restores and `AnalyticsEventsConsumer.onPartitionsAssigned` seeks to offset+1 instead of the beginning (partitions without a snapshot, a different topic id or a bad/old-format snapshot → full replay). Bump `DashboardState.FORMAT` when changing `Persisted`. `DASHBOARD_SNAPSHOT_ENABLED=false` restores the old behaviour.
+
+### Ecommerce 2.4 (security, reliability)
+- **Sessions**: access JWT 15 min with `sid`; refresh token (hashed in `user_sessions`, rotated, reuse → session revoked after a 30s multi-tab grace) in an HttpOnly SameSite=Strict cookie. Anything that should sign people out calls `SessionService.revokeAll(...)` (after-commit write to Redis `auth:revoked-session:<sid>`, re-published every 15s by `RevocationPublisher.Resync`). Gateway `JwtAuthenticationFilter` checks Redis per request: on Redis failure customers pass, staff get 503; SSE streams are cut on expiry/revocation. This auth→gateway Redis channel is the one deliberate exception to "Kafka only".
+- **AccountGuard**: every wrong password/MFA code goes through `guard.failed(...)` (one shared, SQL-atomic counter). Callers need `@Transactional(noRollbackFor = ApiException.class)`; use `AuditTrail.recordFailureInTransaction` there, never `recordFailure` (REQUIRES_NEW needs a second connection and exhausted the 5-connection pool). `incrementFailures`/`lockUntil`/`useMfaStep` clear the persistence context — reload entities afterwards.
+- **MFA**: TOTP secret AES-GCM-encrypted with `MFA_KEY`; `AUTH_MFA_REQUIRED_ROLES` (default empty, because simulator bots log in as staff) yields tokens with the temporary role `MFA_SETUP`, which `AccessPolicy` limits to `/api/auth/mfa/**`.
+- Emails carrying tokens are sent by auth-service over SMTP directly (`AuthMailer`), never via Kafka/outbox (tokens would be stored in clear). Links use `PUBLIC_URL`, token in the URL fragment.
+- **Secrets**: no defaults; compose uses `${VAR:?}`. `JWT_SECRET` goes to auth + gateway only. Tests must set `shop.jwt.secret`. `docker-compose.yml` publishes only frontend:3000; host ports for development live in `docker-compose.dev.yml` (127.0.0.1, loaded through `COMPOSE_FILE` in .env). Frontend sits alone on network `edge` with the gateway — but Docker lets any bridge reach *published* container ports, so that isolation is only real without the dev file.
+- **Backup**: `infra/backup/backup.sh` (container `backup`, must stay LF and POSIX sh — variables are global, no `local`): dump → checksum → test-restore → rotate; metrics on :9109.
+- `ProcessedEventCleaner` prunes `processed_events` after `shop.outbox.processed-retention` (30d, ≥15d enforced: must exceed Kafka retention).
+- Concurrency-sensitive code needs a `*PostgresTest` (Testcontainers): H2 hides deadlocks. Root pom sets `api.version=1.44`, otherwise docker-java is rejected by recent Docker and these tests silently skip. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) fails on any skipped test.
 
 ### Analytics
 `analytics-service` runs a Kafka Streams topology (`streams/AnalyticsTopology.java`: windowed revenue 1m/5m/1h, order spike & payment-failure alerts, status counts, top products, funnel, active users) writing to `analytics-events`. `AnalyticsEventsConsumer` updates in-memory `DashboardState` (restored from `dashboard_snapshot`, see 2.3) and upserts aggregate tables (`schema.sql`); `DashboardBroadcaster` pushes SSE throttled to ≤1/s. The dashboard never queries business tables. `KafkaMonitor` reports consumer lag via AdminClient.
@@ -134,4 +147,4 @@ Not a domain service — an HTTP client (`ShopClient`) that drives realistic tra
 - Test IDs TC01–TC10 referenced in test Javadoc map to [docs/TESTING.md](docs/TESTING.md).
 
 ### Frontend
-`frontend/src/api/client.ts` wraps fetch with the bearer token from localStorage and exposes `streamUrl()` for SSE; `hooks/useEventSource.ts` consumes SSE streams. Pages split into `pages/shop` (customer) and `pages/admin` (staff, guarded by `components/Guards.tsx`). In Docker the app is served by Nginx ([frontend/nginx.conf](frontend/nginx.conf)) proxying `/api` to the gateway.
+`frontend/src/api/client.ts` keeps the access token in memory only, refreshes it via the HttpOnly cookie (single-flight, one retry on 401) and exposes async `streamUrl()` for SSE; `hooks/useEventSource.ts` consumes SSE streams. Pages split into `pages/shop` (customer) and `pages/admin` (staff, guarded by `components/Guards.tsx`). In Docker the app is served by Nginx ([frontend/nginx.conf](frontend/nginx.conf)) proxying `/api` to the gateway.

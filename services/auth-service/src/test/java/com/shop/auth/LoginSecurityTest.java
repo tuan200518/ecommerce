@@ -3,6 +3,7 @@ package com.shop.auth;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.auth.domain.UserAccountRepository;
+import com.shop.auth.service.AuthDtos.ClientInfo;
 import com.shop.auth.service.AuthService;
 import com.shop.common.event.Topics;
 import com.shop.common.security.AuthenticatedUser;
@@ -30,6 +31,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.kafka.listener.auto-startup=false",
         "shop.outbox.relay-enabled=false",
         "shop.kafka.create-topics=false",
+        "shop.auth.jobs-enabled=false",
+        "shop.jwt.secret=test-secret-test-secret-test-secret-123456",
         "shop.seed.enabled=false",
         "shop.auth.max-failed-logins=3",
         "shop.auth.lock-duration=PT5M"
@@ -74,12 +77,12 @@ class LoginSecurityTest {
     void repeatedWrongPasswords_lockAccount_evenForCorrectPassword_andAreAudited() {
         auth.createUser("lock@shop.local", "Secret@123", "Lock Test", Set.of(Roles.CUSTOMER));
 
-        assertThat(statusOf(() -> auth.login("lock@shop.local", "wrong-1"))).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(statusOf(() -> auth.login("LOCK@shop.local", "wrong-2"))).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(statusOf(() -> auth.login("lock@shop.local", "wrong-1", ClientInfo.NONE))).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(statusOf(() -> auth.login("LOCK@shop.local", "wrong-2", ClientInfo.NONE))).isEqualTo(HttpStatus.UNAUTHORIZED);
         // Lần sai thứ 3 = max-failed-logins → khóa ngay
-        assertThat(statusOf(() -> auth.login("lock@shop.local", "wrong-3"))).isEqualTo(HttpStatus.LOCKED);
+        assertThat(statusOf(() -> auth.login("lock@shop.local", "wrong-3", ClientInfo.NONE))).isEqualTo(HttpStatus.LOCKED);
         // Đúng mật khẩu cũng bị chặn trong thời gian khóa
-        assertThatThrownBy(() -> auth.login("lock@shop.local", "Secret@123"))
+        assertThatThrownBy(() -> auth.login("lock@shop.local", "Secret@123", ClientInfo.NONE))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("tạm khóa");
 
@@ -95,20 +98,20 @@ class LoginSecurityTest {
     @Test
     void successfulLogin_resetsFailureCounter() {
         auth.createUser("reset@shop.local", "Secret@123", "Reset Test", Set.of(Roles.CUSTOMER));
-        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong"))).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong"))).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(auth.login("reset@shop.local", "Secret@123").accessToken()).isNotBlank();
+        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong", ClientInfo.NONE))).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong", ClientInfo.NONE))).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(auth.login("reset@shop.local", "Secret@123", ClientInfo.NONE).body().accessToken()).isNotBlank();
         // Bộ đếm về 0 → lại được sai 2 lần mà không bị khóa
-        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong"))).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong"))).isEqualTo(HttpStatus.UNAUTHORIZED);
-        assertThat(auth.login("reset@shop.local", "Secret@123").accessToken()).isNotBlank();
+        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong", ClientInfo.NONE))).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(statusOf(() -> auth.login("reset@shop.local", "wrong", ClientInfo.NONE))).isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(auth.login("reset@shop.local", "Secret@123", ClientInfo.NONE).body().accessToken()).isNotBlank();
         // Đăng nhập thành công sau khi sai được ghi lại để dễ điều tra
         assertThat(audits()).extracting(a -> a.get("action").asText()).contains("LOGIN_SUCCEEDED");
     }
 
     @Test
     void unknownEmail_returnsSameErrorAsWrongPassword() {
-        assertThatThrownBy(() -> auth.login("nobody@shop.local", "x"))
+        assertThatThrownBy(() -> auth.login("nobody@shop.local", "x", ClientInfo.NONE))
                 .isInstanceOf(ApiException.class)
                 .hasMessage("Email hoặc mật khẩu không đúng");
         assertThat(audits()).singleElement().satisfies(a -> {
@@ -132,6 +135,6 @@ class LoginSecurityTest {
         assertThat(roles.get("resourceId").asText()).isEqualTo(String.valueOf(target));
         assertThat(roles.get("detail").asText()).contains("[CUSTOMER] → [ANALYST, CUSTOMER]");
         // Tài khoản bị khóa không đăng nhập được
-        assertThat(statusOf(() -> auth.login("staff@shop.local", "Secret@123"))).isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(statusOf(() -> auth.login("staff@shop.local", "Secret@123", ClientInfo.NONE))).isEqualTo(HttpStatus.FORBIDDEN);
     }
 }

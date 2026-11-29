@@ -7,7 +7,7 @@ import org.springframework.cloud.gateway.route.RouteLocator;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest
+@SpringBootTest(properties = "shop.jwt.secret=test-secret-test-secret-test-secret-123456")
 class GatewayContextTest {
 
     @Autowired

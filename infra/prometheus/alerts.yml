@@ -3,7 +3,7 @@
 groups:
   - name: shop-availability
     rules:
-      # for: 3m – khi docker compose up, 18 JVM cần 1–2,5 phút mới sẵn sàng; tránh báo động giả mỗi lần khởi động
+      # for: 3m – khi docker compose up, 19 JVM cần 1–2,5 phút mới sẵn sàng; tránh báo động giả mỗi lần khởi động
       - alert: ServiceDown
         expr: up{job="shop-services"} == 0
         for: 3m
@@ -120,3 +120,37 @@ groups:
         labels: { severity: warning, service: support-service }
         annotations:
           summary: "{{ $value }} yêu cầu hỗ trợ chưa có người nhận"
+
+  - name: shop-backup
+    rules:
+      - alert: BackupFailing
+        expr: shop_backup_last_run_ok == 0
+        for: 5m
+        labels: { severity: critical, service: backup }
+        annotations:
+          summary: "Sao lưu CSDL thất bại"
+          description: "Xem log: docker compose logs backup. Bản sao lưu cũ vẫn được giữ."
+
+      - alert: BackupTooOld
+        expr: time() - shop_backup_last_success_timestamp_seconds > 26 * 3600
+        for: 30m
+        labels: { severity: critical, service: backup }
+        annotations:
+          summary: "Không có bản sao lưu CSDL nào trong hơn 26 giờ"
+
+      - alert: BackupMetricsMissing
+        expr: up{job="shop-backup"} == 0 or absent(up{job="shop-backup"})
+        for: 10m
+        labels: { severity: warning, service: backup }
+        annotations:
+          summary: "Container sao lưu không chạy"
+
+  - name: shop-sessions
+    rules:
+      # Redis lỗi → Gateway không biết phiên nào đã bị thu hồi: khách vẫn được phục vụ, nhân viên bị từ chối
+      - alert: RevocationCheckFailing
+        expr: sum(increase(shop_gateway_revocation_check_failed_total[5m])) > 0
+        labels: { severity: critical, service: api-gateway }
+        annotations:
+          summary: "Gateway không kiểm tra được phiên đăng nhập bị thu hồi"
+          description: "Kiểm tra Redis. Token của phiên đã thu hồi còn dùng được tối đa 15 phút với tài khoản khách."

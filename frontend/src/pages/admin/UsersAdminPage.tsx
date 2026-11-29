@@ -27,6 +27,11 @@ export default function UsersAdminPage() {
   const toggleEnabled = (u: User) =>
     api.put(`/api/auth/users/${u.id}/status`, { enabled: !u.enabled }).then(load).catch((e) => setError(e.message));
 
+  const resetMfa = (u: User) => {
+    if (!window.confirm(`Gỡ xác thực 2 lớp của ${u.email}? Chỉ làm khi đã xác minh đúng người.`)) return;
+    api.post(`/api/auth/users/${u.id}/mfa/reset`).then(load).catch((e) => setError(e.message));
+  };
+
   return (
     <div>
       <h2>Tài khoản & phân quyền</h2>
@@ -42,10 +47,11 @@ export default function UsersAdminPage() {
                   <td>{u.id}</td><td>{u.email}</td><td>{u.fullName}</td>
                   <td>{u.roles.map((r) => <span key={r} className="chip small">{ROLE_LABEL[r] ?? r}</span>)}</td>
                   <td className="small">{dateTime(u.lastLoginAt)}</td>
-                  <td>{u.enabled ? 'Hoạt động' : 'Đã khóa'}</td>
+                  <td>{u.enabled ? 'Hoạt động' : 'Đã khóa'}{u.mfaEnabled && <span className="chip small">2 lớp</span>}</td>
                   <td className="row">
                     <button className="btn btn-ghost" onClick={() => setEditing({ user: u, roles: [...u.roles] })}>Phân quyền</button>
                     <button className="btn btn-ghost" onClick={() => toggleEnabled(u)}>{u.enabled ? 'Khóa' : 'Mở khóa'}</button>
+                    {u.mfaEnabled && <button className="btn btn-ghost" onClick={() => resetMfa(u)}>Gỡ 2 lớp</button>}
                   </td>
                 </tr>
               ))}
@@ -63,7 +69,7 @@ export default function UsersAdminPage() {
               {label} <span className="muted tiny">({role})</span>
             </label>
           ))}
-          <p className="muted small">Quyền mới có hiệu lực khi người dùng đăng nhập lại (JWT mới).</p>
+          <p className="muted small">Người dùng sẽ bị đăng xuất ngay và nhận quyền mới khi đăng nhập lại.</p>
           <button className="btn btn-primary" disabled={editing.roles.length === 0} onClick={saveRoles}>Lưu</button>
         </Modal>
       )}

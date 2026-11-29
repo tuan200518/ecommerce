@@ -51,7 +51,7 @@ public class ApiGatewayApplication {
 
     @Bean
     JwtService jwtService(@Value("${shop.jwt.secret}") String secret) {
-        return new JwtService(secret, Duration.ofHours(8));
+        return new JwtService(secret, Duration.ofMinutes(15)); // Gateway chỉ xác thực; TTL do auth-service quyết định
     }
 
     @Bean

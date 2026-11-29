@@ -51,7 +51,7 @@ class RateLimitFilterTest {
     }
 
     private static RateLimitProperties props(boolean enabled, int login, int orders) {
-        return new RateLimitProperties(enabled, login, 100, orders, 60, 1000);
+        return new RateLimitProperties(enabled, login, 100, orders, 60, 1000, null, null, null);
     }
 
     private record Outcome(boolean forwarded, HttpStatus status, HttpHeaders headers) {

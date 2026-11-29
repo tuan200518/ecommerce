@@ -12,7 +12,8 @@ import OrdersPage from './pages/shop/OrdersPage';
 import OrderDetailPage from './pages/shop/OrderDetailPage';
 import ProfilePage from './pages/shop/ProfilePage';
 import LoyaltyPage from './pages/shop/LoyaltyPage';
-import { LoginPage, RegisterPage } from './pages/shop/AuthPages';
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from './pages/shop/AuthPages';
+import SecurityPage from './pages/shop/SecurityPage';
 import DashboardPage from './pages/admin/DashboardPage';
 import ProductsAdminPage from './pages/admin/ProductsAdminPage';
 import OrdersAdminPage from './pages/admin/OrdersAdminPage';
@@ -46,6 +47,10 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="deals" element={<DealsPage />} />
             <Route path="login" element={<LoginPage />} />
             <Route path="register" element={<RegisterPage />} />
+            <Route path="forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="reset-password" element={<ResetPasswordPage />} />
+            <Route path="verify-email" element={<VerifyEmailPage />} />
+            <Route path="security" element={<RequireAuth><SecurityPage /></RequireAuth>} />
             <Route path="cart" element={<RequireAuth><CartPage /></RequireAuth>} />
             <Route path="checkout" element={<RequireAuth><CheckoutPage /></RequireAuth>} />
             <Route path="orders" element={<RequireAuth><OrdersPage /></RequireAuth>} />

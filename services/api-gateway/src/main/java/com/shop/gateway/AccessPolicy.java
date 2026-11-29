@@ -29,7 +29,13 @@ public final class AccessPolicy {
     private static final List<Rule> PUBLIC = List.of(
             new Rule(HttpMethod.POST, "/api/auth/login"),
             new Rule(HttpMethod.POST, "/api/auth/register"),
+            new Rule(HttpMethod.POST, "/api/auth/login/mfa"),
             new Rule(HttpMethod.POST, "/api/auth/logout"),
+            // Xác thực bằng refresh token (cookie HttpOnly) / token một lần trong email, không cần access token
+            new Rule(HttpMethod.POST, "/api/auth/refresh"),
+            new Rule(HttpMethod.POST, "/api/auth/password/forgot"),
+            new Rule(HttpMethod.POST, "/api/auth/password/reset"),
+            new Rule(HttpMethod.POST, "/api/auth/email/verify"),
             new Rule(HttpMethod.GET, "/api/products"),
             new Rule(HttpMethod.GET, "/api/products/**"),
             new Rule(HttpMethod.GET, "/api/categories"),
@@ -89,6 +95,10 @@ public final class AccessPolicy {
     }
 
     public static boolean isAllowed(AuthenticatedUser user, String path) {
+        // Nhân viên bắt buộc MFA nhưng chưa thiết lập: chỉ được thiết lập MFA
+        if (user.hasRole(Roles.MFA_SETUP)) {
+            return path.equals("/api/auth/me") || MATCHER.match("/api/auth/mfa/**", path);
+        }
         for (RoleRule rule : ROLE_RULES) {
             if (MATCHER.match(rule.pattern(), path)) {
                 return rule.roles().stream().anyMatch(user::hasRole);

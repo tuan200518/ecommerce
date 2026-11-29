@@ -7,3 +7,5 @@ docs
 .idea
 .vscode
 *.md
+backups
+.env

@@ -70,6 +70,19 @@ Không cần Docker: Kafka dùng **Embedded Kafka (KRaft)**, database dùng **H2
 | `DashboardSnapshotTest` | Snapshot khôi phục đủ KPI, chuỗi doanh thu, top sản phẩm, cảnh báo (không tính lại cảnh báo cũ); đọc tiếp ngay sau offset cuối; topic tạo lại → bỏ snapshot; không ghi lại khi không đổi; snapshot hỏng → dựng lại từ đầu |
 | `JwtAuthenticationFilterTest` | Thêm: API gợi ý công khai (khách đã đăng nhập vẫn được chuyển danh tính), thống kê / hồ sơ gợi ý chỉ cho nhân viên |
 
+## 2f. Test tự động cho Ecommerce 2.4
+
+| Bộ test | Nội dung |
+|---|---|
+| `AccountSecurityTest` (18 test) | Cookie refresh, xoay vòng, nhiều tab, phát hiện token bị trộm, token giả / hết hạn; đăng xuất; chỉ quản lý được phiên của mình; khóa / đổi vai trò thu hồi phiên; độ mạnh mật khẩu; đổi / quên mật khẩu; xác minh email; MFA hai bước, mã dùng một lần, mã khôi phục, khóa khi dò mã, đặt lại mật khẩu không bỏ qua MFA, MFA bắt buộc |
+| `AuthConcurrencyPostgresTest` | PostgreSQL thật, pool 5: 30 lần sai cùng lúc không treo và khóa đúng; refresh song song chỉ xoay một lần; một link đặt lại chỉ dùng được một lần |
+| `SecurityPrimitivesTest` | TOTP theo vector RFC 6238, độ lệch đồng hồ, mã hóa bí mật gắn với chủ sở hữu |
+| `JwtServiceTest`, `JwtAuthenticationFilterTest` | Từ chối secret mẫu; phiên bị thu hồi, Redis lỗi, header phiên giả mạo, token trên URL, cắt SSE, token `MFA_SETUP` |
+| `LearningConcurrencyPostgresTest` | PostgreSQL thật: đơn hàng và lượt xem chồng chéo không deadlock, đếm chính xác (lỗi ở 2.3 mà H2 không bắt được) |
+| `ProcessedEventCleanerTest` | Chỉ xóa dấu quá hạn, theo lô; từ chối thời hạn ngắn hơn Kafka |
+
+Testcontainers chỉ tự bỏ qua khi máy không có Docker. Root `pom.xml` đặt `api.version=1.44`: docker-java mặc định gọi API 1.32, Docker Engine mới từ chối nên trước đây các test PostgreSQL **luôn bị bỏ qua** dù Docker đang chạy.
+
 ## 3. Kịch bản demo nâng cao (mục 9.1)
 
 ### A. Real-time Sales Analytics
@@ -240,4 +253,31 @@ Trên Kafka UI, mọi message của luồng (order-events, inventory-events, fra
 
 1. Mở Dashboard `/admin`, ghi nhớ các KPI. `docker compose restart analytics-service`.
 2. Khi service lên lại (~1 phút), Dashboard có ngay số liệu cũ và tiếp tục cập nhật; log có dòng "Đã khôi phục Dashboard từ snapshot … đọc tiếp analytics-events từ offset {…}" thay vì đọc lại cả topic.
+
+## 10. Kịch bản demo Ecommerce 2.4
+
+### P. Phiên đăng nhập và thu hồi
+
+1. Đăng nhập `customer@shop.local` trên hai trình duyệt. Ở trình duyệt A mở **🔒** → **Đăng xuất mọi thiết bị khác** → trình duyệt B thao tác tiếp là bị đăng xuất ngay.
+2. ADMIN khóa một tài khoản đang đăng nhập → người đó bị đăng xuất ở thao tác kế tiếp.
+
+### Q. Quên mật khẩu và xác thực 2 lớp
+
+1. Đăng ký tài khoản mới → Mailpit `http://localhost:8025` nhận email xác minh; biểu tượng ⚠️ cạnh 🔒 biến mất sau khi xác minh.
+2. Trang đăng nhập → **Quên mật khẩu?** → mở link trong Mailpit, đặt mật khẩu mới. Mở lại link → bị từ chối.
+3. **🔒** → **Xác thực 2 lớp** → quét QR → lưu mã khôi phục → đăng xuất, đăng nhập lại bằng mã trên điện thoại.
+4. Bắt buộc với nhân viên: `.env` đặt `AUTH_MFA_REQUIRED_ROLES=ADMIN`, `docker compose up -d auth-service` → `admin@shop.local` chỉ vào được trang thiết lập.
+
+### R. Sao lưu và khôi phục
+
+```bash
+docker compose exec backup sh /backup.sh once
+docker compose exec backup sh /backup.sh list
+# Khôi phục vào database mới order_db_restored, không đụng dữ liệu đang chạy
+docker compose exec backup sh /backup.sh restore <bản> order_db
+# Ghi đè thật: dừng service trước; dữ liệu cũ được giữ ở database zz_before_restore_...
+docker compose stop order-service
+docker compose exec backup sh /backup.sh restore <bản> order_db --overwrite
+docker compose start order-service
+```
 

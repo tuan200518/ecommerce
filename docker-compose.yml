@@ -1,5 +1,8 @@
 name: shop-platform
 
+# File này chỉ mở cổng 3000 (website). Cổng CSDL, Kafka, Grafana... cho máy phát triển nằm ở docker-compose.dev.yml;
+# .env mặc định nạp cả hai (COMPOSE_FILE). Chạy thật: bỏ dòng COMPOSE_FILE trong .env.
+
 # Cấu hình chung cho các microservice Spring Boot
 x-service: &service
   build:
@@ -17,8 +20,7 @@ x-service: &service
 x-service-env: &service-env
   KAFKA_BOOTSTRAP: kafka:9092
   DB_USER: ${POSTGRES_USER:-shop}
-  DB_PASSWORD: ${POSTGRES_PASSWORD:-shop}
-  JWT_SECRET: ${JWT_SECRET:-change-me-please-this-is-a-dev-only-secret-0123456789}
+  DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD chưa có trong .env – chạy scripts/init-env trước}
   JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:+UseSerialGC}
   # 17 service dùng DB × pool mặc định 10 vượt max_connections của PostgreSQL → "too many clients already".
   # Mỗi service chỉ cần vài kết nối; tổng 17 × 5 = 85 (max_connections=200).
@@ -33,16 +35,14 @@ services:
     command: ["postgres", "-c", "max_connections=200"]
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-shop}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shop}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD chưa có trong .env – chạy scripts/init-env trước}
       POSTGRES_DB: shop
-    ports:
-      # Cổng phía host là 5433 để không đụng PostgreSQL cài sẵn trên máy (5432)
-      - "${POSTGRES_HOST_PORT:-5433}:5432"
     volumes:
       - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-shop}"]
+      # -h 127.0.0.1: máy chủ tạm lúc khởi tạo volume chỉ nghe socket → không báo healthy quá sớm cho db-init
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-shop}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -55,17 +55,19 @@ services:
       postgres:
         condition: service_healthy
     environment:
-      PGPASSWORD: ${POSTGRES_PASSWORD:-shop}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD chưa có trong .env – chạy scripts/init-env trước}
     volumes:
       - ./infra/postgres/init.sql:/init.sql:ro
     command: ["psql", "-h", "postgres", "-U", "${POSTGRES_USER:-shop}", "-d", "shop", "-v", "ON_ERROR_STOP=1", "-f", "/init.sql"]
 
   redis:
     image: redis:7.4-alpine
-    ports:
-      - "6379:6379"
+    # Mật khẩu đọc từ biến môi trường lúc chạy → không nằm trong cấu hình lệnh của container
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDISCLI_AUTH\""]
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD chưa có trong .env – chạy scripts/init-env trước}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -73,8 +75,6 @@ services:
   kafka:
     image: apache/kafka:3.9.0
     hostname: kafka
-    ports:
-      - "9094:9094"
     environment:
       CLUSTER_ID: "q1Sh-9_ISia_zwGINzRvyQ"
       KAFKA_NODE_ID: 1
@@ -103,8 +103,6 @@ services:
 
   kafka-ui:
     image: kafbat/kafka-ui:v1.0.0
-    ports:
-      - "8090:8080"
     environment:
       KAFKA_CLUSTERS_0_NAME: shop-local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
@@ -120,10 +118,9 @@ services:
       args:
         SERVICE: api-gateway
     restart: unless-stopped
-    ports:
-      - "8080:8080"
+    networks: [default, edge]
     environment:
-      JWT_SECRET: ${JWT_SECRET:-change-me-please-this-is-a-dev-only-secret-0123456789}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET chưa có trong .env – chạy scripts/init-env trước}
       JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:+UseSerialGC}
       CORS_ORIGINS: http://localhost:3000,http://localhost:5173
       AUTH_SERVICE_URL: http://auth-service:8081
@@ -146,6 +143,7 @@ services:
       RECOMMENDATION_SERVICE_URL: http://recommendation-service:8099
       # Rate limit (đếm qua Redis). Khi chạy k6 tải nặng có thể đặt RATE_LIMIT_ENABLED=false
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
       RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
       RATE_LIMIT_LOGIN_PER_MINUTE: ${RATE_LIMIT_LOGIN_PER_MINUTE:-300}
       RATE_LIMIT_ORDERS_PER_MINUTE: ${RATE_LIMIT_ORDERS_PER_MINUTE:-20}
@@ -166,6 +164,21 @@ services:
       DB_URL: jdbc:postgresql://postgres:5432/auth_db
       AUTH_MAX_FAILED_LOGINS: ${AUTH_MAX_FAILED_LOGINS:-5}
       AUTH_LOCK_DURATION: ${AUTH_LOCK_DURATION:-PT5M}
+      JWT_SECRET: ${JWT_SECRET}
+      MFA_KEY: ${MFA_KEY:?MFA_KEY chưa có trong .env – chạy scripts/init-env trước}
+      AUTH_MFA_REQUIRED_ROLES: ${AUTH_MFA_REQUIRED_ROLES:-}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      # false khi triển khai thật: không tạo tài khoản mẫu có mật khẩu công khai (admin@shop.local / Admin@123...)
+      SEED_DATA: ${SEED_DATA:-true}
+      REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_AUTH: ${SMTP_AUTH:-false}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
 
   user-service:
     <<: *service
@@ -198,6 +211,8 @@ services:
       <<: *service-env
       DB_URL: jdbc:postgresql://postgres:5432/product_db
       REDIS_HOST: redis
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+      SEED_DATA: ${SEED_DATA:-true}
 
   cart-service:
     <<: *service
@@ -259,8 +274,8 @@ services:
     environment:
       <<: *service-env
       DB_URL: jdbc:postgresql://postgres:5432/notification_db
-      # Chuyển tiếp cảnh báo của Alertmanager (token phải trùng infra/alertmanager/alertmanager.yml)
-      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:-change-me-alert-webhook-token}
+      # Alertmanager dùng cùng token này (secret alert_webhook_token)
+      ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:?ALERT_WEBHOOK_TOKEN chưa có trong .env – chạy scripts/init-env trước}
       ALERT_SLACK_WEBHOOK_URL: ${ALERT_SLACK_WEBHOOK_URL:-}
       ALERT_DISCORD_WEBHOOK_URL: ${ALERT_DISCORD_WEBHOOK_URL:-}
       ALERT_TELEGRAM_BOT_TOKEN: ${ALERT_TELEGRAM_BOT_TOKEN:-}
@@ -406,15 +421,13 @@ services:
       JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:+UseSerialGC}
 
   # ------------------------------------------------------------------ Giám sát (Prometheus + Grafana)
-  # Prometheus chỉ mở trên localhost (không có xác thực); Grafana: http://localhost:3001 (admin / GRAFANA_PASSWORD)
+  # Prometheus chỉ mở trên localhost (không có xác thực); Grafana: http://localhost:3001 (admin / GRAFANA_PASSWORD trong .env)
   prometheus:
     image: prom/prometheus:v2.55.1
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.retention.time=7d
-    ports:
-      - "127.0.0.1:9090:9090"
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -430,8 +443,7 @@ services:
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
-    ports:
-      - "127.0.0.1:9093:9093"
+    secrets: [alert_webhook_token]
     volumes:
       - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
@@ -440,17 +452,15 @@ services:
   mailpit:
     image: axllent/mailpit:v1.21.8
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8025:8025"
+    environment:
+      MP_MAX_MESSAGES: 2000
 
   grafana:
     image: grafana/grafana:11.3.0
     restart: unless-stopped
-    ports:
-      - "3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?GRAFANA_PASSWORD chưa có trong .env – chạy scripts/init-env trước}
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/shop-overview.json
     volumes:
@@ -460,11 +470,37 @@ services:
     depends_on:
       - prometheus
 
+  # ------------------------------------------------------------------ Sao lưu CSDL (xem infra/backup/backup.sh)
+  # Sao lưu ngay: docker compose exec backup /backup.sh once   |   liệt kê: docker compose exec backup /backup.sh list
+  backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    entrypoint: ["sh", "/backup.sh"]
+    command: ["loop"]
+    stop_grace_period: 2s
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-shop}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_INTERVAL_HOURS: ${BACKUP_INTERVAL_HOURS:-24}
+      BACKUP_KEEP: ${BACKUP_KEEP:-7}
+      BACKUP_VERIFY: ${BACKUP_VERIFY:-true}
+    volumes:
+      - ./infra/backup/backup.sh:/backup.sh:ro
+      - ./backups:/backups
+    depends_on:
+      db-init:
+        condition: service_completed_successfully
+
   # ------------------------------------------------------------------ Frontend (React build + Nginx, proxy /api → gateway)
   frontend:
     build:
       context: ./frontend
+      args:
+        VITE_DEMO_ACCOUNTS: ${VITE_DEMO_ACCOUNTS:-true}
     restart: unless-stopped
+    # Nginx là thành phần duy nhất tiếp xúc Internet: chỉ thấy Gateway, không tới được CSDL / Kafka / Redis
+    networks: [edge]
     ports:
       - "3000:80"
     depends_on:
@@ -480,6 +516,17 @@ services:
       BASE_URL: http://api-gateway:8080
     entrypoint: ["k6"]
     command: ["run", "/scripts/simulate-traffic.js"]
+
+# edge: Nginx ↔ Gateway. Mọi thành phần khác nằm ở mạng default, Nginx không với tới.
+# Lưu ý: Docker cho mọi mạng đi vào cổng ĐÃ PUBLISH của container (kể cả chỉ publish ra 127.0.0.1) → cách ly chỉ trọn
+# vẹn khi không nạp docker-compose.dev.yml.
+networks:
+  default:
+  edge:
+
+secrets:
+  alert_webhook_token:
+    environment: ALERT_WEBHOOK_TOKEN
 
 volumes:
   postgres-data:

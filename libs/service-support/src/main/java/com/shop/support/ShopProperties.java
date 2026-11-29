@@ -2,6 +2,8 @@ package com.shop.support;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.time.Duration;
+
 /** Cấu hình chung (prefix "shop") cho các microservice. */
 @ConfigurationProperties(prefix = "shop")
 public class ShopProperties {
@@ -80,6 +82,16 @@ public class ShopProperties {
         private boolean relayEnabled = true;
         private long pollIntervalMs = 250;
         private int batchSize = 200;
+        /** Giữ dấu "đã xử lý" (processed_events) bao lâu – phải dài hơn thời gian Kafka lưu message. */
+        private Duration processedRetention = Duration.ofDays(30);
+
+        public Duration getProcessedRetention() {
+            return processedRetention;
+        }
+
+        public void setProcessedRetention(Duration processedRetention) {
+            this.processedRetention = processedRetention;
+        }
 
         public boolean isRelayEnabled() {
             return relayEnabled;

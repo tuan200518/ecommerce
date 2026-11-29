@@ -27,6 +27,20 @@ public final class RateLimitPolicy {
                 case "/api/auth/register" -> {
                     return new Rule("register", props.registerPerMinute(), false);
                 }
+                // Dò mã / gửi email hàng loạt: đếm theo IP
+                case "/api/auth/login/mfa", "/api/auth/password/forgot", "/api/auth/password/reset",
+                     "/api/auth/email/verify" -> {
+                    return new Rule("auth-sensitive", props.authSensitivePerMinute(), false);
+                }
+                // Đoán mật khẩu / mã TOTP khi đã đăng nhập: đếm theo người dùng
+                case "/api/auth/password/change", "/api/auth/mfa/setup", "/api/auth/mfa/enable",
+                     "/api/auth/mfa/disable", "/api/auth/email/resend" -> {
+                    return new Rule("auth-account", props.authAccountPerMinute(), true);
+                }
+                // API công khai ghi dữ liệu thống kê – hạn chế làm giả CTR
+                case "/api/recommendations/clicks" -> {
+                    return new Rule("rec-clicks", props.recClicksPerMinute(), true);
+                }
                 case "/api/orders" -> {
                     return new Rule("orders", props.ordersPerMinute(), true);
                 }

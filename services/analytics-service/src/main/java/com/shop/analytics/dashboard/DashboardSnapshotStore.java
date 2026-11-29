@@ -29,8 +29,8 @@ import java.util.concurrent.TimeUnit;
  * để khởi động lại không phải đọc lại toàn bộ topic – topic này lớn dần theo thời gian nên trước đây
  * Dashboard mất vài phút mới có số liệu mới nhất.
  * <p>
- * Snapshot và offset được chụp cùng lúc (cùng khóa của {@link DashboardState}) nên luôn khớp nhau; message đọc lại
- * sau snapshot được áp dụng idempotent. Topic bị tạo lại (id khác) → snapshot bị bỏ, dựng lại từ đầu.
+ * Consumer áp dụng message TRƯỚC rồi mới ghi nhận offset: snapshot chụp giữa hai bước chỉ làm một message được đọc lại
+ * (áp dụng idempotent), không bao giờ bỏ sót. Topic bị tạo lại (id khác) → snapshot bị bỏ, dựng lại từ đầu.
  */
 @Component
 public class DashboardSnapshotStore {

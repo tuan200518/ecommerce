@@ -1,0 +1,33 @@
+# Cổng cho máy phát triển, chỉ nghe trên 127.0.0.1. KHÔNG dùng khi chạy thật (xem COMPOSE_FILE trong .env).
+services:
+  postgres:
+    ports:
+      # Cổng phía host là 5433 để không đụng PostgreSQL cài sẵn trên máy (5432)
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5433}:5432"
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+  kafka:
+    ports:
+      - "127.0.0.1:9094:9094"
+  # Kafka UI không có đăng nhập và sửa / xóa được topic
+  kafka-ui:
+    ports:
+      - "127.0.0.1:8090:8080"
+  # Người dùng đi qua Nginx cổng 3000. Gateway tin X-Real-IP do Nginx gắn: mở thẳng 8080 ra ngoài thì client tự gắn
+  # X-Real-IP giả để né giới hạn tần suất.
+  api-gateway:
+    ports:
+      - "127.0.0.1:8080:8080"
+  prometheus:
+    ports:
+      - "127.0.0.1:9090:9090"
+  alertmanager:
+    ports:
+      - "127.0.0.1:9093:9093"
+  mailpit:
+    ports:
+      - "127.0.0.1:8025:8025"
+  grafana:
+    ports:
+      - "127.0.0.1:3001:3000"

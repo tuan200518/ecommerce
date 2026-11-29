@@ -123,6 +123,16 @@ export const AUDIT_ACTION_LABEL: Record<string, string> = {
   VOUCHER_ENABLED: 'Bật voucher',
   VOUCHER_DISABLED: 'Tắt voucher',
   SUPPORT_TICKET_UPDATED: 'Cập nhật yêu cầu hỗ trợ',
+  PASSWORD_CHANGED: 'Đổi mật khẩu',
+  PASSWORD_CHECK_FAILED: 'Nhập sai mật khẩu hiện tại',
+  PASSWORD_RESET_REQUESTED: 'Yêu cầu đặt lại mật khẩu',
+  PASSWORD_RESET: 'Đặt lại mật khẩu',
+  MFA_ENABLED: 'Bật xác thực 2 lớp',
+  MFA_DISABLED: 'Tắt xác thực 2 lớp',
+  MFA_RESET: 'Gỡ xác thực 2 lớp',
+  MFA_FAILED: 'Sai mã xác thực 2 lớp',
+  SESSION_REUSE_DETECTED: 'Nghi trộm phiên đăng nhập',
+  REC_PROFILE_VIEWED: 'Xem hồ sơ sở thích khách',
 };
 
 export const TICKET_STATUS_LABEL: Record<string, string> = {

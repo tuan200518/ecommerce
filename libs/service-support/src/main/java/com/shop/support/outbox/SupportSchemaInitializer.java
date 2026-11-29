@@ -42,5 +42,7 @@ public class SupportSchemaInitializer implements InitializingBean {
                     processed_at TIMESTAMP NOT NULL,
                     PRIMARY KEY (event_id, consumer)
                 )""");
+        // Phục vụ ProcessedEventCleaner (xóa theo thời gian)
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_processed_events_at ON processed_events (processed_at)");
     }
 }

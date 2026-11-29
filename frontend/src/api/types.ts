@@ -14,6 +14,8 @@ export interface User {
   enabled: boolean;
   createdAt: string;
   lastLoginAt?: string | null;
+  mfaEnabled: boolean;
+  emailVerified: boolean;
 }
 
 export interface TokenResponse {
@@ -21,6 +23,37 @@ export interface TokenResponse {
   tokenType: string;
   expiresIn: number;
   user: User;
+  /** Nhân viên bắt buộc MFA nhưng chưa thiết lập: token chỉ dùng được cho API thiết lập MFA. */
+  mfaSetupRequired: boolean;
+}
+
+/** Mật khẩu đúng nhưng còn phải nhập mã xác thực 2 lớp. */
+export interface MfaChallenge {
+  accessToken: null;
+  mfaToken: string;
+}
+
+export interface LoginSession {
+  id: string;
+  ip?: string | null;
+  userAgent?: string | null;
+  createdAt: string;
+  lastUsedAt: string;
+  expiresAt: string;
+  current: boolean;
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+  required: boolean;
+  recoveryCodesLeft: number;
+}
+
+export interface MfaSetup {
+  secret: string;
+  otpauthUri: string;
+  qrPath: string;
+  qrSize: number;
 }
 
 export interface Category {

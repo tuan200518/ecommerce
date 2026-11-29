@@ -234,6 +234,13 @@ public class RecommendationStore {
                 userId, productId, placement, Timestamp.from(at));
     }
 
+    public boolean clickedSince(long userId, long productId, String placement, Instant since) {
+        return count("""
+                SELECT COUNT(*) FROM rec_clicks
+                WHERE user_id = ? AND product_id = ? AND placement = ? AND clicked_at >= ?""",
+                userId, productId, placement, Timestamp.from(since)) > 0;
+    }
+
     /** Lượt bấm chưa quy đổi của khách vào các sản phẩm trong đơn, kể từ {@code since} (mới nhất trước). */
     public List<Click> openClicks(long userId, Collection<Long> productIds, Instant since) {
         if (productIds.isEmpty()) {

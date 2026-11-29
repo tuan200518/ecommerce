@@ -12,6 +12,8 @@ import org.springframework.boot.test.context.SpringBootTest;
         "spring.kafka.listener.auto-startup=false",
         "shop.outbox.relay-enabled=false",
         "shop.kafka.create-topics=false",
+        "shop.auth.jobs-enabled=false",
+        "shop.jwt.secret=test-secret-test-secret-test-secret-123456",
         "shop.seed.demo-customers=2"
 })
 class AuthContextTest {

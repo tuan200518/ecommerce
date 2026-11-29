@@ -1,5 +1,8 @@
-const TOKEN_KEY = 'shop.token';
+import type { TokenResponse } from './types';
+
 const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '';
+/** Chỉ là dấu "trình duyệt này từng đăng nhập" để khỏi gọi refresh cho khách vãng lai – không chứa bí mật. */
+const SESSION_HINT = 'shop.session';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public errors?: Record<string, string>) {
@@ -7,21 +10,64 @@ export class ApiError extends Error {
   }
 }
 
-export function getToken(): string | null {
+// Access token chỉ nằm trong bộ nhớ (mất khi tải lại trang, lấy lại bằng refresh token trong cookie HttpOnly)
+// → mã độc chèn vào trang không đọc được token từ localStorage để mang đi dùng lâu dài.
+let accessToken: string | null = null;
+let expiresAt = 0;
+
+export function hasSessionHint(): boolean {
   try {
-    return localStorage.getItem(TOKEN_KEY);
+    localStorage.removeItem('shop.token'); // token lưu bởi phiên bản trước 2.4
+    return localStorage.getItem(SESSION_HINT) === '1';
   } catch {
-    return null;
+    return true;
   }
 }
 
-export function setToken(token: string | null) {
+export function setSession(res: TokenResponse | null) {
+  accessToken = res?.accessToken ?? null;
+  expiresAt = res ? Date.now() + res.expiresIn * 1000 : 0;
   try {
-    if (token) localStorage.setItem(TOKEN_KEY, token);
-    else localStorage.removeItem(TOKEN_KEY);
+    if (res) localStorage.setItem(SESSION_HINT, '1');
+    else localStorage.removeItem(SESSION_HINT);
   } catch {
     /* bỏ qua: trình duyệt chặn storage */
   }
+}
+
+let refreshing: Promise<TokenResponse | null> | null = null;
+
+/**
+ * Làm mới phiên; nhiều request cùng lúc dùng chung một lần gọi.
+ * Trả về null khi phiên đã kết thúc; ném lỗi khi máy chủ tạm thời không phản hồi (không đăng xuất người dùng).
+ */
+export function refreshSession(): Promise<TokenResponse | null> {
+  refreshing ??= (async () => {
+    const res = await fetch(`${BASE}/api/auth/refresh`, { method: 'POST', credentials: 'include' });
+    if (res.status === 401) {
+      setSession(null);
+      window.dispatchEvent(new Event('shop:unauthorized'));
+      return null;
+    }
+    if (!res.ok) throw new ApiError(res.status, 'Không làm mới được phiên đăng nhập, vui lòng thử lại');
+    const body = (await res.json()) as TokenResponse;
+    setSession(body);
+    window.dispatchEvent(new CustomEvent('shop:refreshed', { detail: body }));
+    return body;
+  })().finally(() => { refreshing = null; });
+  return refreshing;
+}
+
+/** Lấy lại phiên với dữ liệu MỚI: lần làm mới đang chạy dở có thể bắt đầu trước thay đổi vừa thực hiện. */
+export async function reloadSession(): Promise<void> {
+  if (refreshing) await refreshing.catch(() => undefined);
+  await refreshSession();
+}
+
+/** Access token còn hạn (làm mới trước nếu sắp hết hạn); null nếu chưa đăng nhập. */
+async function freshToken(): Promise<string | null> {
+  if (accessToken && expiresAt - Date.now() < 30_000) await refreshSession().catch(() => undefined);
+  return accessToken;
 }
 
 type Query = Record<string, string | number | boolean | undefined | null>;
@@ -38,25 +84,28 @@ function buildUrl(path: string, query?: Query): string {
 }
 
 /** URL cho EventSource (SSE): token đi qua query param vì EventSource không gửi được header. */
-export function streamUrl(path: string): string {
-  return buildUrl(path, { access_token: getToken() ?? undefined });
+export async function streamUrl(path: string): Promise<string> {
+  return buildUrl(path, { access_token: (await freshToken()) ?? undefined });
+}
+
+async function send(method: string, path: string, body?: unknown, query?: Query): Promise<Response> {
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  const token = await freshToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  return fetch(buildUrl(path, query), {
+    method,
+    headers,
+    credentials: 'include',
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
 }
 
 async function request<T>(method: string, path: string, body?: unknown, query?: Query): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-
-  const res = await fetch(buildUrl(path, query), {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-
-  if (res.status === 401 && token) {
-    setToken(null);
-    window.dispatchEvent(new Event('shop:unauthorized'));
+  let res = await send(method, path, body, query);
+  // Phiên bị thu hồi / token hết hạn: thử làm mới đúng một lần rồi gửi lại
+  if (res.status === 401 && accessToken) {
+    if (await refreshSession().catch(() => null)) res = await send(method, path, body, query);
   }
   if (!res.ok) {
     let message = `Lỗi ${res.status}`;

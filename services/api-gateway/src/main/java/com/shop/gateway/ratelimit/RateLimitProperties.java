@@ -11,12 +11,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param registerPerMinute       POST /api/auth/register theo IP – chống tạo tài khoản rác
  * @param ordersPerMinute         POST /api/orders theo người dùng – chống bot gom hàng flash sale
  * @param promotionQuotePerMinute kiểm tra mã giảm giá theo người dùng – chống dò mã voucher
+ * @param authSensitivePerMinute  mã MFA, quên / đặt lại mật khẩu, xác minh email – theo IP
+ * @param authAccountPerMinute    đổi mật khẩu, thiết lập MFA – theo người dùng
+ * @param recClicksPerMinute      ghi lượt bấm gợi ý – theo người dùng hoặc IP
  * @param defaultPerMinute        mọi API khác theo người dùng (đã đăng nhập) hoặc theo IP
  */
 @ConfigurationProperties(prefix = "shop.rate-limit")
 public record RateLimitProperties(Boolean enabled, Integer loginPerMinute, Integer registerPerMinute,
                                   Integer ordersPerMinute, Integer promotionQuotePerMinute,
-                                  Integer defaultPerMinute) {
+                                  Integer defaultPerMinute, Integer authSensitivePerMinute,
+                                  Integer authAccountPerMinute, Integer recClicksPerMinute) {
 
     public RateLimitProperties {
         enabled = enabled == null || enabled;
@@ -25,9 +29,12 @@ public record RateLimitProperties(Boolean enabled, Integer loginPerMinute, Integ
         ordersPerMinute = ordersPerMinute == null ? 20 : ordersPerMinute;
         promotionQuotePerMinute = promotionQuotePerMinute == null ? 60 : promotionQuotePerMinute;
         defaultPerMinute = defaultPerMinute == null ? 3000 : defaultPerMinute;
+        authSensitivePerMinute = authSensitivePerMinute == null ? 20 : authSensitivePerMinute;
+        authAccountPerMinute = authAccountPerMinute == null ? 10 : authAccountPerMinute;
+        recClicksPerMinute = recClicksPerMinute == null ? 60 : recClicksPerMinute;
     }
 
     public static RateLimitProperties defaults() {
-        return new RateLimitProperties(null, null, null, null, null, null);
+        return new RateLimitProperties(null, null, null, null, null, null, null, null, null);
     }
 }

@@ -65,7 +65,7 @@ class RecommendationServiceTest {
     @BeforeEach
     void seedCatalog() {
         for (String t : List.of("rec_products", "rec_product_stats", "rec_pairs", "rec_daily", "rec_interactions",
-                "rec_placement_stats", "rec_clicks", "processed_events")) {
+                "rec_placement_stats", "rec_clicks", "processed_events", "outbox_events")) {
             jdbc.update("DELETE FROM " + t);
         }
         product(1, "Tai nghe Bluetooth Sony", AUDIO, "Âm thanh", 2_000_000);
@@ -200,6 +200,8 @@ class RecommendationServiceTest {
         });
         assertThat(profile.categories()).first().satisfies(c -> assertThat(c.categoryName()).isEqualTo("Âm thanh"));
         assertThat(profile.searches()).containsExactly("sạc dự phòng");
+        assertThat(jdbc.queryForList("SELECT payload FROM outbox_events WHERE topic = 'audit-events'", String.class))
+                .singleElement().asString().contains("REC_PROFILE_VIEWED", "analyst@shop.local");
         assertThatThrownBy(() -> recs.explain(customer(350), 350, 5)).isInstanceOf(ApiException.class);
     }
 
@@ -247,6 +249,9 @@ class RecommendationServiceTest {
         recs.click(Optional.of(buyer), list.placement(), 5);
         recs.click(Optional.empty(), "for-you", 3);
         assertThatThrownBy(() -> recs.click(Optional.empty(), "khong-ton-tai", 3)).isInstanceOf(ApiException.class);
+        // Bấm lặp lại, sản phẩm không tồn tại / ngừng bán: không được làm tăng CTR
+        recs.click(Optional.of(buyer), list.placement(), 5);
+        assertThatThrownBy(() -> recs.click(Optional.empty(), "for-you", 999)).isInstanceOf(ApiException.class);
         paid(502, 5, 2); // mua sản phẩm vừa bấm từ gợi ý
         paid(502, 5);    // đơn thứ hai không được tính trùng cho cùng một lượt bấm
 

@@ -2,8 +2,7 @@
 # notification-service quyết định kênh: thông báo trong ứng dụng (ADMIN) + Slack / Discord / Telegram / email
 # (cấu hình bằng biến môi trường ALERT_* / SMTP_* – xem .env.example), nên file này không chứa bí mật của kênh nào.
 #
-# Lưu ý: Alertmanager không đọc biến môi trường trong file cấu hình. Khi đổi ALERT_WEBHOOK_TOKEN, sửa cả
-# "credentials" bên dưới cho trùng.
+# Token webhook lấy từ ALERT_WEBHOOK_TOKEN trong .env, compose đưa vào file /run/secrets/alert_webhook_token.
 global:
   resolve_timeout: 5m
 
@@ -42,4 +41,4 @@ receivers:
         http_config:
           authorization:
             type: Bearer
-            credentials: change-me-alert-webhook-token
+            credentials_file: /run/secrets/alert_webhook_token

@@ -47,6 +47,17 @@ public class AuditTrail {
         publish(actorId, actorEmail, null, action, resourceType, resourceId, FAILURE, detail);
     }
 
+    /**
+     * Ghi thất bại trong CHÍNH transaction hiện tại – dùng khi transaction vẫn commit dù trả lỗi (noRollbackFor).
+     * Khác {@link #recordFailure}, không xin thêm kết nối thứ hai: nếu mỗi request lỗi giữ một kết nối và chờ kết nối
+     * thứ hai, vài request đồng thời là đủ làm cạn pool và treo cả service.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordFailureInTransaction(Long actorId, String actorEmail, String action, String resourceType,
+                                           Object resourceId, String detail) {
+        publish(actorId, actorEmail, null, action, resourceType, resourceId, FAILURE, detail);
+    }
+
     private void publish(Long actorId, String email, String roles, String action, String resourceType,
                          Object resourceId, String outcome, String detail) {
         String id = resourceId == null ? null : resourceId.toString();

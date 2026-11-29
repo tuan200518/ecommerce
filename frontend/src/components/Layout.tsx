@@ -31,6 +31,7 @@ export function ShopLayout() {
                   {user.fullName}
                   <span className="muted tiny">{user.roles.map((r) => ROLE_LABEL[r] ?? r).join(', ')}</span>
                 </NavLink>
+                <NavLink to="/security" className="btn btn-ghost" title="Mật khẩu, xác thực 2 lớp, thiết bị">🔒{!user.emailVerified && ' ⚠️'}</NavLink>
                 <button className="btn btn-ghost" onClick={() => { logout(); navigate('/'); }}>Đăng xuất</button>
               </>
             ) : (

@@ -340,3 +340,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .rec-reason { font-size: 12px; color: var(--muted); line-height: 1.35; }
 .rec-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; min-width: 80px; }
 .rec-bar > span { display: block; height: 100%; background: var(--primary); }
+
+/* ------------------------------------------------------------------ Bảo mật tài khoản */
+.qr { width: 200px; height: 200px; border-radius: 8px; }
+.recovery-codes { background: var(--surface-2); padding: 12px; border-radius: 8px; columns: 2; }

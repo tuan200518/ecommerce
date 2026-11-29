@@ -95,6 +95,11 @@
                     <configuration>
                         <!-- Cho phép Mockito/ByteBuddy chạy trên JDK mới hơn 21 khi build cục bộ -->
                         <argLine>-Dnet.bytebuddy.experimental=true -XX:+EnableDynamicAgentLoading</argLine>
+                        <systemPropertyVariables>
+                            <!-- docker-java mặc định gọi Docker API 1.32, Docker Engine mới từ chối → Testcontainers
+                                 tưởng không có Docker và âm thầm bỏ qua test PostgreSQL -->
+                            <api.version>1.44</api.version>
+                        </systemPropertyVariables>
                     </configuration>
                 </plugin>
             </plugins>

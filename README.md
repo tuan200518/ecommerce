@@ -10,6 +10,8 @@ Nền tảng thương mại điện tử theo kiến trúc **Microservices + Eve
 
 **Phiên bản 2.3** bổ sung: Gợi ý sản phẩm (AI Recommendation – "Dành cho bạn", "Sản phẩm tương tự", "Thường được mua cùng", gợi ý trong giỏ, thịnh hành; học trực tuyến từ luồng sự kiện, mỗi gợi ý kèm lý do, đo CTR và đơn hàng phát sinh từ gợi ý) và Dashboard khởi động nhanh (khôi phục từ snapshot thay vì đọc lại toàn bộ topic).
 
+**Phiên bản 2.4** tập trung vào bảo mật và độ tin cậy: thu hồi phiên tức thì, refresh token, xác thực 2 lớp, đổi / quên mật khẩu, xác minh email, đóng cổng hạ tầng, bí mật ngẫu nhiên bắt buộc, sao lưu CSDL có khôi phục thử, CI và test trên PostgreSQL thật.
+
 **Công nghệ:** Java 21 · Spring Boot 3.5 · Spring Cloud Gateway · Apache Kafka 3.9 (KRaft) · Kafka Streams · PostgreSQL 16 · Redis 7 · React 18 + TypeScript · Apache ECharts · SSE · Docker Compose · JUnit 5 / Embedded Kafka / Testcontainers / k6
 
 ```mermaid
@@ -43,10 +45,12 @@ flowchart LR
 
 ## 1. Chạy toàn bộ hệ thống (Docker Compose)
 
-Yêu cầu: Docker Desktop (khuyến nghị cấp ≥ 10 GB RAM cho Docker – bản 2.2 chạy 18 JVM + Prometheus, Grafana, Alertmanager, Mailpit, dùng khoảng 8 GB).
+Yêu cầu: Docker Desktop (khuyến nghị cấp ≥ 10 GB RAM cho Docker – hệ thống chạy 19 JVM + Prometheus, Grafana, Alertmanager, Mailpit, dùng khoảng 8 GB).
 
 ```bash
-cp .env.example .env          # tùy chọn: chỉnh cấu hình
+# Lần đầu: sinh .env với mật khẩu / khóa ngẫu nhiên (thiếu bước này compose từ chối chạy). Chạy lại vô hại.
+powershell -ExecutionPolicy Bypass -File scripts/init-env.ps1    # Windows
+bash scripts/init-env.sh                                         # Linux / macOS
 docker compose up -d --build  # lần đầu build mất vài phút (Maven + npm)
 docker compose ps             # chờ các service ở trạng thái running
 ```
@@ -57,13 +61,13 @@ docker compose ps             # chờ các service ở trạng thái running
 | API Gateway | http://localhost:8080 |
 | Kafka UI (topic, partition, message, consumer group) | http://localhost:8090 |
 | Kafka (từ máy host) | `localhost:9094` |
-| PostgreSQL | `localhost:5433` (shop / shop) – đổi bằng `POSTGRES_HOST_PORT` |
-| Grafana (dashboard giám sát 17 service) | http://localhost:3001 (admin / `GRAFANA_PASSWORD`, mặc định `admin`) |
+| PostgreSQL | `localhost:5433` (shop / `POSTGRES_PASSWORD` trong `.env`) – đổi bằng `POSTGRES_HOST_PORT` |
+| Grafana (dashboard giám sát 19 service) | http://localhost:3001 (admin / `GRAFANA_PASSWORD` trong `.env`) |
 | Prometheus (metric, cảnh báo) | http://localhost:9090 – chỉ mở trên localhost |
 | Alertmanager (gom nhóm / chống lặp cảnh báo) | http://localhost:9093 – chỉ mở trên localhost |
 | Mailpit (hộp thư nhận email cảnh báo, không gửi ra ngoài) | http://localhost:8025 – chỉ mở trên localhost |
 
-> Mỗi lần `up`/khởi động lại, các service Java cần 1–5 phút để cùng lên (17 JVM khởi động song song). Trong lúc đó Gateway trả **503 "Dịch vụ đang khởi động…"** cho service chưa sẵn sàng — không phải lỗi dữ liệu, chỉ cần đợi. Theo dõi bằng `docker compose logs -f product-service auth-service` (dòng `Started …Application`) hoặc trên Grafana ô "Service đang chạy" = 17.
+> Mỗi lần `up`/khởi động lại, các service Java cần 1–5 phút để cùng lên (19 JVM khởi động song song). Trong lúc đó Gateway trả **503 "Dịch vụ đang khởi động…"** cho service chưa sẵn sàng — không phải lỗi dữ liệu, chỉ cần đợi. Theo dõi bằng `docker compose logs -f product-service auth-service` (dòng `Started …Application`) hoặc trên Grafana ô "Service đang chạy" = 19.
 
 Khi khởi động lần đầu, dữ liệu mẫu được tạo tự động: 5 danh mục, 21 sản phẩm (kèm tồn kho phát qua sự kiện `ProductCreated`) và các tài khoản:
 
@@ -78,7 +82,9 @@ Khi khởi động lần đầu, dữ liệu mẫu được tạo tự động: 
 
 Dừng hệ thống: `docker compose down` (thêm `-v` để xóa dữ liệu).
 
-Nâng cấp từ bản trước: chỉ cần `docker compose up -d --build` — không phải xóa volume. Service `db-init` tạo thêm `fraud_db`, `loyalty_db`, `shipping_db`, `review_db`; Hibernate thêm các cột mới (cho phép NULL); các service mới đọc lại lịch sử topic để dựng read-model (Loyalty tự tích điểm cho đơn cũ, không gửi thông báo cho sự kiện cũ).
+> Chỉ website (cổng 3000) mở ra ngoài; mọi cổng khác chỉ nghe trên máy này (`docker-compose.dev.yml`). **Trước khi đưa lên Internet**: bỏ dòng `COMPOSE_FILE` trong `.env`, đặt các biến trong mục 2.4 của `.env` (tắt dữ liệu mẫu – mật khẩu ở bảng trên là công khai –, tắt simulator, bật cookie Secure, bắt buộc MFA), đặt HTTPS phía trước, chép `backups/` và `.env` ra nơi khác. Xem "Còn lại" ở mục 11 [ARCHITECTURE](docs/ARCHITECTURE.md).
+
+Nâng cấp từ bản trước: chạy `scripts/init-env` (tự đổi mật khẩu trong volume PostgreSQL / Grafana đã có) rồi `docker compose up -d --build` — không phải xóa volume; mọi người dùng phải đăng nhập lại. Service `db-init` tạo thêm `fraud_db`, `loyalty_db`, `shipping_db`, `review_db`; Hibernate thêm các cột mới (cho phép NULL); các service mới đọc lại lịch sử topic để dựng read-model (Loyalty tự tích điểm cho đơn cũ, không gửi thông báo cho sự kiện cũ).
 
 ## 2. Thử luồng đặt hàng xuyên dịch vụ
 
@@ -121,6 +127,9 @@ mvn -pl services/order-service spring-boot:run
 # Service mặc định kết nối localhost:5432 / localhost:9094 / localhost:6379, gateway ở :8080
 # PostgreSQL của Docker publish ra cổng 5433 → đặt DB_URL, ví dụ:
 #   $env:DB_URL="jdbc:postgresql://localhost:5433/order_db"
+# Nạp bí mật từ .env vào terminal (PowerShell) – auth-service và gateway không khởi động nếu thiếu JWT_SECRET:
+#   Get-Content .env | Where-Object { $_ -match '^\w+=' } | ForEach-Object { $k, $v = $_ -split '=', 2; Set-Item "env:$k" $v }
+#   $env:DB_PASSWORD = $env:POSTGRES_PASSWORD
 
 # Frontend (Node 20+): proxy /api → http://localhost:8080
 cd frontend && npm install && npm run dev   # http://localhost:5173
@@ -144,6 +153,7 @@ mvn test        # unit + integration test (Embedded Kafka, H2, TopologyTestDrive
 | `PricingEngineTest`, `PromotionServiceTest`, `AuditServiceTest`, `LoginSecurityTest`, `RateLimitFilterTest` | Ecommerce 2.1: định giá khuyến mãi, giữ suất nguyên tử, voucher, đổi điểm, audit, khóa tài khoản, rate limit – xem mục 2c |
 | `SupportServiceTest`, `AlertRelayTest`, `UpstreamUnavailableFilterTest` | Ecommerce 2.2: hội thoại hỗ trợ, quyền, SLA, tự đóng; chuyển tiếp cảnh báo ra các kênh; 503 khi service chưa sẵn sàng – xem mục 2d |
 | `RecommendationServiceTest`, `ScoringTest`, `DashboardSnapshotTest` | Ecommerce 2.3: học từ sự kiện + các loại gợi ý, công thức chấm điểm, CTR / chuyển đổi; khôi phục Dashboard từ snapshot – xem mục 2e |
+| `AccountSecurityTest`, `AuthConcurrencyPostgresTest`, `LearningConcurrencyPostgresTest`… | Ecommerce 2.4: phiên, MFA, mật khẩu; tấn công song song và deadlock trên PostgreSQL thật – xem mục 2f |
 
 ## 5. Cấu trúc thư mục
 

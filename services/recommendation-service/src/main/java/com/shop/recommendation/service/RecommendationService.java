@@ -20,12 +20,17 @@ import com.shop.recommendation.web.RecommendationDtos.RecommendationList;
 import com.shop.recommendation.web.RecommendationDtos.RecommendedProduct;
 import com.shop.recommendation.web.RecommendationDtos.Seed;
 import com.shop.recommendation.web.RecommendationDtos.UserProfile;
+import com.shop.support.audit.AuditTrail;
 import com.shop.support.web.Access;
 import com.shop.support.web.ApiException;
 import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
@@ -74,6 +79,8 @@ public class RecommendationService {
     }
 
     static final int MAX_LIMIT = 24;
+    private static final Duration CLICK_DEDUP = Duration.ofMinutes(30);
+    private static final Logger log = LoggerFactory.getLogger(RecommendationService.class);
     private static final String[] STAFF = {Roles.ADMIN, Roles.ANALYST, Roles.PRODUCT_MANAGER};
     private static final Map<String, Double> KIND_WEIGHT = Map.of(
             LearningService.VIEW, 1.0, LearningService.CART, 3.0, LearningService.BUY, 5.0, LearningService.SEARCH, 0.5);
@@ -81,6 +88,7 @@ public class RecommendationService {
     private final RecommendationStore store;
     private final RecommendationProperties props;
     private final MeterRegistry meters;
+    private final AuditTrail audit;
     private final Clock clock;
 
     private record Model(Map<Long, CatalogItem> catalog, Map<Long, Stats> stats, Map<Long, Double> trend,
@@ -103,10 +111,11 @@ public class RecommendationService {
     private volatile Model model;
 
     public RecommendationService(RecommendationStore store, RecommendationProperties props, MeterRegistry meters,
-                                 Optional<Clock> clock) {
+                                 AuditTrail audit, Optional<Clock> clock) {
         this.store = store;
         this.props = props;
         this.meters = meters;
+        this.audit = audit;
         this.clock = clock.orElse(Clock.systemUTC());
     }
 
@@ -378,7 +387,15 @@ public class RecommendationService {
         if (!PLACEMENTS.containsKey(placement)) {
             throw ApiException.badRequest("Vị trí gợi ý không hợp lệ: " + placement);
         }
+        if (!model().available(productId)) {
+            throw ApiException.badRequest("Sản phẩm không tồn tại hoặc đã ngừng bán");
+        }
         Instant now = clock.instant();
+        // Bấm lại cùng sản phẩm ở cùng vị trí trong thời gian ngắn (tải lại trang, spam) chỉ tính một lần.
+        // Khách vãng lai không có danh tính để khử trùng → Gateway giới hạn tần suất theo IP.
+        if (user.isPresent() && store.clickedSince(user.get().userId(), productId, placement, now.minus(CLICK_DEDUP))) {
+            return;
+        }
         store.clicked(RecommendationStore.day(now), placement);
         user.ifPresent(u -> store.addClick(u.userId(), productId, placement, now));
         meters.counter("shop.recommendation.clicks", "placement", placement).increment();
@@ -388,7 +405,9 @@ public class RecommendationService {
         try {
             store.served(RecommendationStore.day(clock.instant()), list.placement(), list.items().size());
         } catch (Exception e) {
-            // Thống kê không được làm hỏng việc trả gợi ý
+            // Thống kê không được làm hỏng việc trả gợi ý, nhưng phải thấy được khi nó hỏng
+            meters.counter("shop.recommendation.stats.failed").increment();
+            log.warn("Không ghi được thống kê hiển thị gợi ý ({}): {}", list.placement(), e.getMessage());
         }
         meters.counter("shop.recommendation.served", "placement", list.placement()).increment(list.items().size());
         return list;
@@ -427,8 +446,11 @@ public class RecommendationService {
         return new AdminStats(d, placements, daily, model, pairs);
     }
 
+    /** Hồ sơ hành vi là dữ liệu cá nhân → mỗi lần nhân viên xem đều ghi nhật ký kiểm toán. */
+    @Transactional
     public UserProfile explain(AuthenticatedUser actor, long userId, int limit) {
         Access.requireAnyRole(actor, STAFF);
+        audit.record(actor, "REC_PROFILE_VIEWED", "USER", userId, "Xem hồ sơ sở thích và gợi ý của khách");
         Model m = model();
         Profile p = profile(m, userId);
         List<Seed> seeds = top(p.products(), 8).stream()

@@ -56,3 +56,9 @@ scrape_configs:
         labels: { service: support-service }
       - targets: ["recommendation-service:8099"]
         labels: { service: recommendation-service }
+
+  # Container sao lưu CSDL (infra/backup/backup.sh)
+  - job_name: shop-backup
+    static_configs:
+      - targets: ["backup:9109"]
+        labels: { service: backup }

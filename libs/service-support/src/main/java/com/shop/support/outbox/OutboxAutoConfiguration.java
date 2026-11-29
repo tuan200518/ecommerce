@@ -78,5 +78,11 @@ public class OutboxAutoConfiguration {
                                        ShopProperties props, SupportSchemaInitializer schema) {
             return new OutboxRelay(jdbc, kafka, props.getOutbox().getBatchSize());
         }
+
+        @Bean
+        public ProcessedEventCleaner processedEventCleaner(JdbcTemplate jdbc, ShopProperties props,
+                                                           SupportSchemaInitializer schema) {
+            return new ProcessedEventCleaner(jdbc, props.getOutbox().getProcessedRetention());
+        }
     }
 }

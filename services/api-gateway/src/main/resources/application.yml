@@ -8,11 +8,13 @@ spring:
     redis:
       host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
       timeout: 500ms
 
 shop:
   jwt:
-    secret: ${JWT_SECRET:change-me-please-this-is-a-dev-only-secret-0123456789}
+    # Không có giá trị mặc định: thiếu JWT_SECRET thì Gateway từ chối khởi động
+    secret: ${JWT_SECRET:}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     login-per-minute: ${RATE_LIMIT_LOGIN_PER_MINUTE:300}
@@ -20,6 +22,9 @@ shop:
     orders-per-minute: ${RATE_LIMIT_ORDERS_PER_MINUTE:20}
     promotion-quote-per-minute: ${RATE_LIMIT_PROMOTION_QUOTE_PER_MINUTE:60}
     default-per-minute: ${RATE_LIMIT_DEFAULT_PER_MINUTE:3000}
+    auth-sensitive-per-minute: ${RATE_LIMIT_AUTH_SENSITIVE_PER_MINUTE:20}
+    auth-account-per-minute: ${RATE_LIMIT_AUTH_ACCOUNT_PER_MINUTE:10}
+    rec-clicks-per-minute: ${RATE_LIMIT_REC_CLICKS_PER_MINUTE:60}
   cors:
     allowed-origins: ${CORS_ORIGINS:http://localhost:5173,http://localhost:3000}
   services:

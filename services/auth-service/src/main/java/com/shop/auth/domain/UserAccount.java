@@ -11,7 +11,6 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.Table;
 
-import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -53,6 +52,16 @@ public class UserAccount {
     /** Tạm khóa đăng nhập tới thời điểm này. */
     private Instant lockedUntil;
 
+    // MFA + xác minh email (phiên bản 2.4) – nullable vì bảng đã có dữ liệu
+    /** Bí mật TOTP đã mã hóa; null = chưa bật MFA. */
+    @Column(length = 255)
+    private String mfaSecret;
+    /** Bí mật vừa sinh, chờ người dùng nhập mã đầu tiên để xác nhận. */
+    @Column(length = 255)
+    private String mfaPendingSecret;
+    private Long mfaLastStep;
+    private Boolean emailVerified;
+
     protected UserAccount() {
     }
 
@@ -84,20 +93,47 @@ public class UserAccount {
         return lockedUntil != null && lockedUntil.isAfter(now);
     }
 
-    /**
-     * Ghi nhận một lần sai mật khẩu; đủ {@code maxAttempts} lần liên tiếp → tạm khóa {@code lockDuration}.
-     *
-     * @return true nếu lần sai này làm tài khoản bị khóa
-     */
-    public boolean registerFailedLogin(int maxAttempts, Duration lockDuration, Instant now) {
-        int attempts = (failedLoginAttempts == null ? 0 : failedLoginAttempts) + 1;
-        if (attempts >= maxAttempts) {
-            lockedUntil = now.plus(lockDuration);
-            failedLoginAttempts = 0;
-            return true;
-        }
-        failedLoginAttempts = attempts;
-        return false;
+    public void changePassword(String hash) {
+        this.passwordHash = hash;
+        this.failedLoginAttempts = 0;
+        this.lockedUntil = null;
+    }
+
+    public boolean isMfaEnabled() {
+        return mfaSecret != null;
+    }
+
+    public String getMfaSecret() {
+        return mfaSecret;
+    }
+
+    public String getMfaPendingSecret() {
+        return mfaPendingSecret;
+    }
+
+    public void setMfaPendingSecret(String encrypted) {
+        this.mfaPendingSecret = encrypted;
+    }
+
+    public void enableMfa(long step) {
+        this.mfaSecret = mfaPendingSecret;
+        this.mfaPendingSecret = null;
+        this.mfaLastStep = step;
+    }
+
+    public void disableMfa() {
+        this.mfaSecret = null;
+        this.mfaPendingSecret = null;
+        this.mfaLastStep = null;
+    }
+
+    /** null = tài khoản có từ trước khi bật xác minh email → coi như đã xác minh. */
+    public boolean isEmailVerified() {
+        return emailVerified == null || emailVerified;
+    }
+
+    public void setEmailVerified(boolean verified) {
+        this.emailVerified = verified;
     }
 
     public int getFailedLoginAttempts() {
