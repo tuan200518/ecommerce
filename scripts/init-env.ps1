@@ -45,6 +45,12 @@ function Set-Secret([string]$name, [string]$new) {
     for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].StartsWith("$name=")) { $lines[$i] = "$name=$new" } }
     Write-Host "Đã sinh $name"
 }
+# Giá trị mặc định cũ của JAVA_OPTS (trước đợt tối ưu) → thay bằng mặc định mới; tự đặt khác thì giữ nguyên
+if ((Get-Value 'JAVA_OPTS') -eq '-Xms64m -Xmx320m -XX:+UseSerialGC') {
+    $newOpts = ([IO.File]::ReadAllLines($example, $utf8) | Where-Object { $_.StartsWith('JAVA_OPTS=') } | Select-Object -First 1)
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].StartsWith('JAVA_OPTS=')) { $lines[$i] = $newOpts } }
+    Write-Host 'Đã cập nhật JAVA_OPTS lên cấu hình tiết kiệm RAM'
+}
 Set-Secret 'POSTGRES_PASSWORD' (New-Hex 24)
 Set-Secret 'REDIS_PASSWORD' (New-Hex 24)
 Set-Secret 'JWT_SECRET' (New-Hex 48)

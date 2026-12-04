@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="Áo thun cotton – 100% cotton, nhiều màu">
+<title>Áo thun cotton – 100% cotton, nhiều màu</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#ec4899" stop-opacity=".30"/><stop offset=".7" stop-color="#ec4899" stop-opacity=".10"/><stop offset="1" stop-color="#ec4899" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#ec4899" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="300" cy="360" rx="160" ry="14" fill="url(#shadow)"/><rect x="170" y="300" width="260" height="48" rx="10" fill="#0ea5e9" stroke="#0a7bae" stroke-width="2"/><path d="M270 300 Q300 318 330 300" stroke="#0973a3" stroke-width="3" fill="none"/><rect x="170" y="254" width="260" height="48" rx="10" fill="#22c55e" stroke="#199346" stroke-width="2"/><path d="M270 254 Q300 272 330 254" stroke="#178941" stroke-width="3" fill="none"/><rect x="170" y="208" width="260" height="48" rx="10" fill="#f43f5e" stroke="#b72f46" stroke-width="2"/><path d="M270 208 Q300 226 330 208" stroke="#aa2c41" stroke-width="3" fill="none"/><rect x="170" y="162" width="260" height="48" rx="10" fill="#f8fafc" stroke="#babbbd" stroke-width="2"/><path d="M270 162 Q300 180 330 162" stroke="#adafb0" stroke-width="3" fill="none"/><g transform="translate(470 120)"><circle r="16" fill="#fff" stroke="#e5e7eb"/><circle cx="-14" cy="-8" r="14" fill="#fff" stroke="#e5e7eb"/><circle cx="14" cy="-8" r="14" fill="#fff" stroke="#e5e7eb"/><circle cy="-20" r="13" fill="#fff" stroke="#e5e7eb"/><path d="M0 14 L0 40 M-16 22 L0 14 L16 22" stroke="#92400e" stroke-width="3" fill="none"/></g><g><rect x="396" y="184" width="147" height="36" rx="18" fill="#92400e"/><text x="470" y="213" text-anchor="middle" font-size="20" font-weight="700" fill="#fff" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">100% cotton</text></g>
+</svg>

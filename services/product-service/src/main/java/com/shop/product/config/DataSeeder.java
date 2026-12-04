@@ -33,6 +33,18 @@ public class DataSeeder implements ApplicationRunner {
         this.service = service;
     }
 
+    /**
+     * Ảnh minh họa vẽ riêng cho từng sản phẩm mẫu (frontend/public/products, Nginx phục vụ cùng địa chỉ với web):
+     * ảnh chính + ảnh làm nổi đặc điểm trong mô tả.
+     */
+    public static String artUrl(String sku) {
+        return "/products/" + sku + ".svg";
+    }
+
+    public static List<String> artGallery(String sku) {
+        return List.of(artUrl(sku), "/products/" + sku + "-2.svg");
+    }
+
     private record Seed(String sku, String name, String category, long price, int stock, String description) {
     }
 
@@ -74,10 +86,8 @@ public class DataSeeder implements ApplicationRunner {
         for (Seed s : seeds) {
             Long categoryId = cats.stream().filter(c -> c.slug().equals(s.category())).findFirst()
                     .map(CategoryDto::id).orElse(null);
-            String image = "https://picsum.photos/seed/" + s.sku() + "/600/400";
             service.create(new ProductRequest(s.sku(), s.name(), s.description(), BigDecimal.valueOf(s.price()),
-                    categoryId, image, List.of(image, "https://picsum.photos/seed/" + s.sku() + "-2/600/400"),
-                    s.stock()));
+                    categoryId, artUrl(s.sku()), artGallery(s.sku()), s.stock()));
         }
         log.info("Đã tạo {} danh mục và {} sản phẩm mẫu", cats.size(), seeds.size());
     }

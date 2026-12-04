@@ -21,7 +21,7 @@ x-service-env: &service-env
   KAFKA_BOOTSTRAP: kafka:9092
   DB_USER: ${POSTGRES_USER:-shop}
   DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD chưa có trong .env – chạy scripts/init-env trước}
-  JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:+UseSerialGC}
+  JAVA_OPTS: ${JAVA_OPTS:--Xms32m -Xmx320m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xss512k -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30}
   # 17 service dùng DB × pool mặc định 10 vượt max_connections của PostgreSQL → "too many clients already".
   # Mỗi service chỉ cần vài kết nối; tổng 17 × 5 = 85 (max_connections=200).
   SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: ${DB_POOL_SIZE:-5}
@@ -31,6 +31,7 @@ services:
   # ------------------------------------------------------------------ Hạ tầng
   postgres:
     image: postgres:16-alpine
+    restart: unless-stopped
     # Dư địa cho 17 service dùng DB + db-init + psql thủ công (mặc định chỉ 100)
     command: ["postgres", "-c", "max_connections=200"]
     environment:
@@ -62,6 +63,7 @@ services:
 
   redis:
     image: redis:7.4-alpine
+    restart: unless-stopped
     # Mật khẩu đọc từ biến môi trường lúc chạy → không nằm trong cấu hình lệnh của container
     command: ["sh", "-c", "exec redis-server --requirepass \"$$REDISCLI_AUTH\""]
     environment:
@@ -75,7 +77,11 @@ services:
   kafka:
     image: apache/kafka:3.9.0
     hostname: kafka
+    restart: unless-stopped
     environment:
+      # Mặc định của image là heap cố định 1 GB. Đo được: sau GC còn ~170 MB lúc thường, ~430 MB sau nhiều giờ tải nặng
+      # → khởi đầu 256 MB, trần 768 MB, và G1 trả phần thừa về hệ điều hành mỗi phút.
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xms256m -Xmx768m -XX:G1PeriodicGCInterval=60000}
       CLUSTER_ID: "q1Sh-9_ISia_zwGINzRvyQ"
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -106,6 +112,9 @@ services:
     environment:
       KAFKA_CLUSTERS_0_NAME: shop-local
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      # Mặc định JVM được dùng 1/4 RAM của máy ảo Docker (~2,5 GB) cho một công cụ xem topic
+      JAVA_TOOL_OPTIONS: -Xmx256m -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+      MALLOC_ARENA_MAX: "2"
     depends_on:
       kafka:
         condition: service_healthy
@@ -121,7 +130,7 @@ services:
     networks: [default, edge]
     environment:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET chưa có trong .env – chạy scripts/init-env trước}
-      JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:+UseSerialGC}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms32m -Xmx320m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xss512k -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30}
       CORS_ORIGINS: http://localhost:3000,http://localhost:5173
       AUTH_SERVICE_URL: http://auth-service:8081
       USER_SERVICE_URL: http://user-service:8082
@@ -418,7 +427,7 @@ services:
       GATEWAY_URL: http://api-gateway:8080
       SIMULATOR_AUTOSTART: ${SIMULATOR_AUTOSTART:-true}
       SIMULATOR_SESSIONS_PER_MINUTE: ${SIMULATOR_SESSIONS_PER_MINUTE:-20}
-      JAVA_OPTS: ${JAVA_OPTS:--Xms64m -Xmx320m -XX:+UseSerialGC}
+      JAVA_OPTS: ${JAVA_OPTS:--Xms32m -Xmx320m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xss512k -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30}
 
   # ------------------------------------------------------------------ Giám sát (Prometheus + Grafana)
   # Prometheus chỉ mở trên localhost (không có xác thực); Grafana: http://localhost:3001 (admin / GRAFANA_PASSWORD trong .env)

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="Sneaker – đế cao su nhiều lớp đệm êm chân">
+<title>Sneaker – đế cao su nhiều lớp đệm êm chân</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#ec4899" stop-opacity=".30"/><stop offset=".7" stop-color="#ec4899" stop-opacity=".10"/><stop offset="1" stop-color="#ec4899" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#ec4899" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="300" cy="360" rx="190" ry="14" fill="url(#shadow)"/><path d="M110 220 H490 V260 Q490 300 450 300 H150 Q110 300 110 260 Z" fill="#e7e5e4" stroke="#a8a29e" stroke-width="3"/><path d="M110 240 H490" stroke="#f472b6" stroke-width="10"/><ellipse cx="160" cy="272" rx="18" ry="9" fill="#d6d3d1"/><ellipse cx="216" cy="272" rx="18" ry="9" fill="#d6d3d1"/><ellipse cx="272" cy="272" rx="18" ry="9" fill="#d6d3d1"/><ellipse cx="328" cy="272" rx="18" ry="9" fill="#d6d3d1"/><ellipse cx="384" cy="272" rx="18" ry="9" fill="#d6d3d1"/><ellipse cx="440" cy="272" rx="18" ry="9" fill="#d6d3d1"/><path d="M130 210 Q300 170 470 210" stroke="#f8fafc" stroke-width="22" fill="none" stroke-linecap="round"/><g><rect x="138" y="104" width="125" height="36" rx="18" fill="#57534e"/><text x="200" y="133" text-anchor="middle" font-size="20" font-weight="700" fill="#fff" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">Đế cao su</text></g><g><rect x="359" y="104" width="102" height="36" rx="18" fill="#db2777"/><text x="410" y="133" text-anchor="middle" font-size="20" font-weight="700" fill="#fff" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">Êm chân</text></g><path d="M200 145 V200 M410 145 V190" stroke="#a8a29e" stroke-width="2" stroke-dasharray="4 4"/>
+</svg>

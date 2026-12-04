@@ -16,6 +16,7 @@ export default function ProductListPage() {
   const offers = useFlashOffers();
   const [error, setError] = useState<string | null>(null);
   const [q, setQ] = useState(params.get('q') ?? '');
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const query = {
     q: params.get('q') ?? undefined,
@@ -61,7 +62,11 @@ export default function ProductListPage() {
 
   return (
     <div className="shop">
-      <aside className="filters card">
+      <button type="button" className="btn filters-toggle" aria-expanded={filtersOpen} aria-controls="filters"
+              onClick={() => setFiltersOpen((v) => !v)}>
+        {filtersOpen ? '✕ Đóng bộ lọc' : '☰ Bộ lọc & tìm kiếm'}
+      </button>
+      <aside className={`filters card ${filtersOpen ? 'open' : ''}`} id="filters">
         <form onSubmit={submitSearch} className="form">
           <label>Tìm kiếm<input value={q} placeholder="Tên, SKU, mô tả…" onChange={(e) => setQ(e.target.value)} /></label>
           <button className="btn btn-primary">Tìm</button>

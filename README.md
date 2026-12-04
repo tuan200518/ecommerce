@@ -12,6 +12,8 @@ Nền tảng thương mại điện tử theo kiến trúc **Microservices + Eve
 
 **Phiên bản 2.4** tập trung vào bảo mật và độ tin cậy: thu hồi phiên tức thì, refresh token, xác thực 2 lớp, đổi / quên mật khẩu, xác minh email, đóng cổng hạ tầng, bí mật ngẫu nhiên bắt buộc, sao lưu CSDL có khôi phục thử, CI và test trên PostgreSQL thật.
 
+**Giao diện** có chủ đề sáng (tông ấm, nền nắng) và tối (trời đêm, sao, trăng), chọn ở góc trên (☀️ / 🌙 / 🖥️ theo hệ thống); co giãn từ điện thoại 360px tới màn hình siêu rộng. Ảnh sản phẩm mẫu là hình minh họa vẽ riêng cho từng sản phẩm (`frontend/public/products/`).
+
 **Công nghệ:** Java 21 · Spring Boot 3.5 · Spring Cloud Gateway · Apache Kafka 3.9 (KRaft) · Kafka Streams · PostgreSQL 16 · Redis 7 · React 18 + TypeScript · Apache ECharts · SSE · Docker Compose · JUnit 5 / Embedded Kafka / Testcontainers / k6
 
 ```mermaid
@@ -195,4 +197,5 @@ mvn test        # unit + integration test (Embedded Kafka, H2, TopologyTestDrive
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) – kiến trúc, topic, event schema, correlationId, Saga (cổng rủi ro + khuyến mãi + vận chuyển), Outbox, idempotency, retry/DLQ, topology Kafka Streams, các service Ecommerce 2.0 / 2.1, rate limit, audit, giám sát.
 - [docs/API.md](docs/API.md) – danh sách REST API qua Gateway.
+- [docs/OPTIMIZATION.md](docs/OPTIMIZATION.md) – cách tối ưu RAM (đo, A/B, kết quả trước/sau, cách hoàn tác).
 - [docs/TESTING.md](docs/TESTING.md) – kế hoạch kiểm thử TC01–TC10, kịch bản demo A/B/C, đối chiếu tiêu chí nghiệm thu.

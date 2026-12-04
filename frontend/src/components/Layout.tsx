@@ -1,20 +1,30 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import NotificationBell from './NotificationBell';
 import { ROLE_LABEL } from '../utils/format';
+import SkyBackground from '../theme/SkyBackground';
+import ThemeToggle from '../theme/ThemeToggle';
 
 const GRAFANA_URL = (import.meta.env.VITE_GRAFANA_URL as string | undefined) ?? 'http://localhost:3001';
 
 export function ShopLayout() {
   const { user, logout, isStaff } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // Đóng menu (màn hình nhỏ) khi chuyển trang
+  useEffect(() => setMenuOpen(false), [location.pathname]);
 
   return (
     <div className="app">
-      <header className="topbar">
+      <SkyBackground />
+      <a className="skip-link" href="#main">Bỏ qua tới nội dung</a>
+      <header className={`topbar ${menuOpen ? 'open' : ''}`}>
         <div className="container topbar-inner">
-          <NavLink to="/" className="brand">⚡ ShopStream</NavLink>
-          <nav className="nav">
+          <NavLink to="/" className="brand"><span className="brand-mark" aria-hidden="true">⚡</span><span className="brand-text">ShopStream</span></NavLink>
+          <nav className="nav" id="main-nav" aria-label="Điều hướng chính">
             <NavLink to="/" end>Sản phẩm</NavLink>
             <NavLink to="/deals">🔥 Khuyến mãi</NavLink>
             {user && <NavLink to="/cart">Giỏ hàng</NavLink>}
@@ -24,26 +34,33 @@ export function ShopLayout() {
             {isStaff && <NavLink to="/admin">Quản trị</NavLink>}
           </nav>
           <div className="nav-right">
-            {user ? (
-              <>
-                <NotificationBell />
-                <NavLink to="/profile" className="user-chip">
-                  {user.fullName}
-                  <span className="muted tiny">{user.roles.map((r) => ROLE_LABEL[r] ?? r).join(', ')}</span>
-                </NavLink>
-                <NavLink to="/security" className="btn btn-ghost" title="Mật khẩu, xác thực 2 lớp, thiết bị">🔒{!user.emailVerified && ' ⚠️'}</NavLink>
-                <button className="btn btn-ghost" onClick={() => { logout(); navigate('/'); }}>Đăng xuất</button>
-              </>
-            ) : (
-              <>
-                <NavLink to="/login" className="btn btn-ghost">Đăng nhập</NavLink>
-                <NavLink to="/register" className="btn btn-primary">Đăng ký</NavLink>
-              </>
-            )}
+            <ThemeToggle />
+            {user && <NotificationBell />}
+            <div className="account">
+              {user ? (
+                <>
+                  <NavLink to="/profile" className="user-chip">
+                    {user.fullName}
+                    <span className="muted tiny">{user.roles.map((r) => ROLE_LABEL[r] ?? r).join(', ')}</span>
+                  </NavLink>
+                  <NavLink to="/security" className="btn btn-ghost" title="Mật khẩu, xác thực 2 lớp, thiết bị">🔒{!user.emailVerified && ' ⚠️'}</NavLink>
+                  <button className="btn btn-ghost" onClick={() => { logout(); navigate('/'); }}>Đăng xuất</button>
+                </>
+              ) : (
+                <>
+                  <NavLink to="/login" className="btn btn-ghost">Đăng nhập</NavLink>
+                  <NavLink to="/register" className="btn btn-primary">Đăng ký</NavLink>
+                </>
+              )}
+            </div>
+            <button type="button" className="btn btn-ghost menu-btn" aria-expanded={menuOpen} aria-controls="main-nav"
+                    aria-label={menuOpen ? 'Đóng menu' : 'Mở menu'} onClick={() => setMenuOpen((v) => !v)}>
+              <span className={`burger ${menuOpen ? 'x' : ''}`} aria-hidden="true"><i /><i /><i /></span>
+            </button>
           </div>
         </div>
       </header>
-      <main className="container main">
+      <main className="container main" id="main">
         <Outlet />
       </main>
       <footer className="footer">
@@ -75,7 +92,7 @@ export function AdminLayout() {
   ];
   return (
     <div className="admin">
-      <aside className="sidebar">
+      <aside className="sidebar" aria-label="Chức năng quản trị">
         {links.filter((l) => hasRole(...l.roles)).map((l) => (
           <NavLink key={l.to} to={l.to} end={l.to === '/admin'}>{l.label}</NavLink>
         ))}

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="Pin dự phòng 20000mAh">
+<title>Pin dự phòng 20000mAh</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#14b8a6" stop-opacity=".30"/><stop offset=".7" stop-color="#14b8a6" stop-opacity=".10"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="pbg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#334155"/><stop offset="1" stop-color="#0f172a"/></linearGradient>
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#14b8a6" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="300" cy="350" rx="140" ry="14" fill="url(#shadow)"/><rect x="175" y="110" width="250" height="220" rx="28" fill="url(#pbg)"/><rect x="175" y="110" width="250" height="220" rx="28" fill="url(#gloss)" opacity=".25"/><circle cx="262" cy="300" r="6" fill="#22c55e"/><circle cx="287" cy="300" r="6" fill="#22c55e"/><circle cx="312" cy="300" r="6" fill="#22c55e"/><circle cx="337" cy="300" r="6" fill="#475569"/><text x="300" y="210" text-anchor="middle" font-size="40" font-weight="900" fill="#fff" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">20000</text><text x="300" y="240" text-anchor="middle" font-size="16" fill="#94a3b8" letter-spacing="3" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">mAh</text>
+</svg>

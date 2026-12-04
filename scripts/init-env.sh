@@ -30,6 +30,13 @@ ensure() { # tên, lệnh sinh giá trị
     mv .env.new .env
     echo "Đã sinh $1"
 }
+# Giá trị mặc định cũ của JAVA_OPTS (trước đợt tối ưu) → thay bằng mặc định mới; tự đặt khác thì giữ nguyên
+if [ "$(value JAVA_OPTS)" = "-Xms64m -Xmx320m -XX:+UseSerialGC" ]; then
+    new_opts=$(sed -n 's/^JAVA_OPTS=//p' .env.example | tr -d '')
+    awk -v v="$new_opts" 'index($0, "JAVA_OPTS=") == 1 { print "JAVA_OPTS=" v; next } { print }' .env > .env.new
+    mv .env.new .env
+    echo "Đã cập nhật JAVA_OPTS lên cấu hình tiết kiệm RAM"
+fi
 hex() { openssl rand -hex 24; }
 long() { openssl rand -hex 48; }
 key() { openssl rand -base64 32; }

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="Đèn bàn LED chống cận">
+<title>Đèn bàn LED chống cận</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#22c55e" stop-opacity=".30"/><stop offset=".7" stop-color="#22c55e" stop-opacity=".10"/><stop offset="1" stop-color="#22c55e" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="cone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde68a" stop-opacity=".9"/><stop offset="1" stop-color="#fde68a" stop-opacity="0"/></linearGradient>
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#22c55e" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="260" cy="360" rx="110" ry="14" fill="url(#shadow)"/><g transform="translate(260,215) scale(1.05)"><path d="M30 -95 L-60 120 L160 120 L95 -95 Z" fill="url(#cone)"/><ellipse cx="0" cy="125" rx="70" ry="14" fill="#334155"/><path d="M0 120 L-30 10 L60 -100" stroke="#475569" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round"/><circle cx="-30" cy="10" r="9" fill="#64748b"/><path d="M40 -130 L120 -110 L100 -80 L20 -100 Z" fill="#475569"/><rect x="28" y="-98" width="78" height="8" rx="4" fill="#fde68a" transform="rotate(14 60 -94)"/></g>
+</svg>

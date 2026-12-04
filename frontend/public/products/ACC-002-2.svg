@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="K87 – nhấc keycap, thay switch tactile (hot-swap)">
+<title>K87 – nhấc keycap, thay switch tactile (hot-swap)</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#14b8a6" stop-opacity=".30"/><stop offset=".7" stop-color="#14b8a6" stop-opacity=".10"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#14b8a6" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="300" cy="370" rx="170" ry="14" fill="url(#shadow)"/><rect x="200" y="280" width="200" height="60" rx="8" fill="#1f2937"/><rect x="255" y="215" width="90" height="70" rx="8" fill="#e5e7eb" stroke="#9ca3af"/><rect x="286" y="196" width="28" height="24" rx="3" fill="#b45309"/><path d="M296 196 v-14 h8 v14" fill="#d97706"/><g transform="translate(0,-40)"><path d="M235 120 L365 120 L380 190 L220 190 Z" fill="#374151" stroke="#ec4899" stroke-width="3"/><path d="M245 126 L355 126 L362 170 L238 170 Z" fill="#4b5563"/><text x="300" y="158" text-anchor="middle" font-size="22" font-weight="800" fill="#f9a8d4" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">K</text></g><path d="M300 152 v28 M290 170 l10 10 l10 -10" stroke="#6366f1" stroke-width="3" fill="none"/><g><rect x="413" y="204" width="114" height="36" rx="18" fill="#7c3aed"/><text x="470" y="233" text-anchor="middle" font-size="20" font-weight="700" fill="#fff" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">Hot-swap</text></g><g><rect x="40" y="224" width="181" height="36" rx="18" fill="#b45309"/><text x="130" y="253" text-anchor="middle" font-size="20" font-weight="700" fill="#fff" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">Switch tactile</text></g>
+</svg>

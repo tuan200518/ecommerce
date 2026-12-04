@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="Áo thun cotton basic màu cam">
+<title>Áo thun cotton basic màu cam</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#ec4899" stop-opacity=".30"/><stop offset=".7" stop-color="#ec4899" stop-opacity=".10"/><stop offset="1" stop-color="#ec4899" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<linearGradient id="ts" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f98838"/><stop offset="1" stop-color="#db6513"/></linearGradient>
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#ec4899" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="300" cy="350" rx="140" ry="14" fill="url(#shadow)"/><g transform="translate(300,210) scale(1.2)"><path d="M-45 -100 Q0 -80 45 -100 L120 -70 L95 -10 L70 -22 L70 105 L-70 105 L-70 -22 L-95 -10 L-120 -70 Z" fill="url(#ts)" stroke="#ae500f" stroke-width="2" stroke-linejoin="round"/><path d="M-45 -100 Q0 -60 45 -100" fill="none" stroke="#ae500f" stroke-width="5"/><path d="M-70 -22 L-58 60 M70 -22 L58 60" stroke="#c75c11" stroke-width="1.5" opacity=".4"/></g>
+</svg>

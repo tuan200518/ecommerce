@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400" role="img" aria-label="Củ sạc nhanh GaN 65W">
+<title>Củ sạc nhanh GaN 65W</title>
+<defs>
+<radialGradient id="blob" cx="50%" cy="45%" r="55%"><stop offset="0" stop-color="#14b8a6" stop-opacity=".30"/><stop offset=".7" stop-color="#14b8a6" stop-opacity=".10"/><stop offset="1" stop-color="#14b8a6" stop-opacity="0"/></radialGradient>
+<radialGradient id="shadow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".35"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<linearGradient id="gloss" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".45" stop-color="#fff" stop-opacity="0"/></linearGradient>
+
+</defs>
+<ellipse cx="300" cy="190" rx="250" ry="185" fill="url(#blob)"/>
+<g fill="#14b8a6" opacity=".55"><circle cx="92" cy="86" r="5"/><circle cx="520" cy="300" r="4"/><circle cx="505" cy="70" r="3"/><circle cx="110" cy="318" r="3"/></g>
+<ellipse cx="300" cy="355" rx="100" ry="14" fill="url(#shadow)"/><g transform="translate(300,230) scale(1.15)"><rect x="-70" y="-80" width="140" height="160" rx="26" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/><rect x="-70" y="-80" width="140" height="160" rx="26" fill="url(#gloss)" opacity=".6"/><rect x="-30" y="-120" width="12" height="42" rx="3" fill="#9ca3af"/><rect x="18" y="-120" width="12" height="42" rx="3" fill="#9ca3af"/><text x="0" y="10" text-anchor="middle" font-size="30" font-weight="900" fill="#0f766e" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">65W</text><text x="0" y="36" text-anchor="middle" font-size="14" font-weight="700" fill="#64748b" letter-spacing="3" font-family="'Segoe UI',Inter,Roboto,Arial,sans-serif">GaN</text></g>
+</svg>
