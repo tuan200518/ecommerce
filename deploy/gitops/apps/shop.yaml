@@ -1,0 +1,36 @@
+# Ứng dụng "shop" trong Argo CD: trạng thái mong muốn của namespace shop = chart deploy/helm/shop
+# + giá trị của môi trường k3d, lấy từ nhánh main trên GitHub. Áp bởi deploy/gitops/argocd-up.sh.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shop
+  namespace: argocd
+  # Xóa Application thì Argo CD xóa luôn tài nguyên nó đã tạo (trừ PVC của StatefulSet)
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: shop
+  sources:
+    - repoURL: https://github.com/tuan200518/ecommerce.git
+      targetRevision: main
+      path: deploy/helm/shop
+      helm:
+        releaseName: shop
+        valueFiles:
+          - $values/deploy/gitops/envs/k3d/values.yaml
+    # Nguồn thứ hai chỉ để tham chiếu file values ngoài thư mục chart ($values)
+    - repoURL: https://github.com/tuan200518/ecommerce.git
+      targetRevision: main
+      ref: values
+  syncPolicy:
+    automated:
+      prune: true      # tài nguyên bị bỏ khỏi git thì xóa khỏi cụm
+      selfHeal: true   # ai sửa tay trên cụm (kubectl edit/scale) thì Argo CD đưa về đúng như git
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 5
+      backoff: { duration: 30s, factor: 2, maxDuration: 5m }

@@ -1,5 +1,10 @@
 name: CI
 
+# Một pipeline cho cả CI lẫn CD:
+#   backend, frontend, helm, config ─────────────────────────────┐
+#   images (build 20 ảnh; push lên GHCR khi ở main) → scan (Trivy) ┴→ deploy (cập nhật tag trong deploy/gitops → Argo CD)
+# Pull request chỉ build thử ảnh (amd64, không push) và không bao giờ deploy.
+
 on:
   push:
     branches: [main]
@@ -11,6 +16,9 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
 
 jobs:
   backend:
@@ -47,6 +55,36 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run typecheck
       - run: npm run build
+
+  helm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint deploy/helm/shop
+      - name: Manifest hợp lệ theo schema Kubernetes (helm lint không bắt được khóa YAML trùng)
+        run: |
+          mkdir -p /tmp/k8s
+          helm template shop deploy/helm/shop -n shop > /tmp/k8s/default.yaml
+          helm template shop deploy/helm/shop -n shop --set replicas.order-service=2 \
+            --set networkPolicy.metricsNamespace=monitoring --set ingress.host=shop.example.com > /tmp/k8s/scaled.yaml
+          # Đúng như Argo CD sẽ render (deploy/gitops/apps/shop.yaml)
+          helm template shop deploy/helm/shop -n shop -f deploy/gitops/envs/k3d/values.yaml > /tmp/k8s/gitops.yaml
+          grep -q 'image: ghcr.io/' /tmp/k8s/gitops.yaml
+          grep -q 'imagePullSecrets' /tmp/k8s/gitops.yaml
+          docker run --rm -v /tmp/k8s:/k8s:ro ghcr.io/yannh/kubeconform:v0.6.7 -strict -summary \
+            -kubernetes-version 1.35.0 /k8s/default.yaml /k8s/scaled.yaml /k8s/gitops.yaml
+      - name: Ảnh trong docker-bake.hcl khớp với service trong chart
+        run: |
+          diff <(docker buildx bake -f docker-bake.hcl --print 2>/dev/null | jq -r '.target | keys[]' | grep -vx frontend | sort) \
+               <(yq '.services | keys | .[]' deploy/helm/shop/values.yaml | sort)
+      - name: Đủ 22 Deployment (19 service + frontend, redis, mailpit) và không trùng cổng container
+        run: |
+          helm template shop deploy/helm/shop -n shop > /tmp/all.yaml
+          test "$(grep -c '^kind: Deployment' /tmp/all.yaml)" -ge 22
+          ports=$(grep -oE 'containerPort: [0-9]+' /tmp/all.yaml | sort | uniq -d | grep -v 'containerPort: 80$' || true)
+          test -z "$ports" || { echo "Cổng trùng: $ports"; exit 1; }
 
   config:
     runs-on: ubuntu-latest
@@ -96,7 +134,7 @@ jobs:
           mkdir /tmp/secrets && echo x > /tmp/secrets/alert_webhook_token
           docker run --rm --entrypoint amtool -v "$PWD/infra/alertmanager:/a:ro" -v /tmp/secrets:/run/secrets:ro prom/alertmanager:v0.27.0 check-config /a/alertmanager.yml
       - name: ShellCheck
-        run: shellcheck -S warning scripts/*.sh infra/backup/*.sh
+        run: shellcheck -S warning scripts/*.sh infra/backup/*.sh deploy/local/*.sh deploy/gitops/*.sh
       - name: Sao lưu rồi khôi phục được dữ liệu
         run: |
           docker compose up -d --wait postgres
@@ -106,3 +144,146 @@ jobs:
           name=$(docker compose run --rm --no-deps backup list | awk '{print $1}')
           docker compose run --rm --no-deps backup restore "$name" order_db
           test "$(docker compose exec -T postgres psql -U shop -d order_db_restored -tAc 'SELECT v FROM t')" = 'dữ liệu'
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      registry: ${{ steps.meta.outputs.registry }}
+      tag: ${{ steps.meta.outputs.tag }}
+      push: ${{ steps.meta.outputs.push }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tên ảnh và tag
+        id: meta
+        run: |
+          # ghcr.io/<chủ>/<repo>/<service>:sha-<7 ký tự commit> – tag bất biến, truy ngược được về commit
+          repo="${GITHUB_REPOSITORY,,}"
+          tag="sha-${GITHUB_SHA::7}"
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ]; then
+            push=true; tags="$tag,main,latest"; platforms=linux/amd64,linux/arm64
+          else
+            push=false; tags="$tag"; platforms=linux/amd64
+          fi
+          {
+            echo "registry=ghcr.io/$repo/"
+            echo "tag=$tag"
+            echo "tags=$tags"
+            echo "push=$push"
+            echo "platforms=$platforms"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@v3
+        if: steps.meta.outputs.push == 'true'
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: steps.meta.outputs.push == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build 20 ảnh trong một lần (stage Maven dùng chung)
+        env:
+          REGISTRY: ${{ steps.meta.outputs.registry }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          PLATFORMS: ${{ steps.meta.outputs.platforms }}
+          SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+          REVISION: ${{ github.sha }}
+          PUSH: ${{ steps.meta.outputs.push }}
+        run: |
+          if [ "$PUSH" = true ]; then
+            # Kèm SBOM (danh sách thư viện) và provenance (ảnh được build từ commit/workflow nào)
+            docker buildx bake -f docker-bake.hcl --push --sbom=true --provenance=mode=max
+          else
+            docker buildx bake -f docker-bake.hcl
+          fi
+
+  scan:
+    needs: images
+    if: needs.images.outputs.push == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Trivy – chặn deploy nếu có lỗ hổng CRITICAL đã có bản vá
+        env:
+          REGISTRY: ${{ needs.images.outputs.registry }}
+          TAG: ${{ needs.images.outputs.tag }}
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p ~/.cache/trivy /tmp/trivy
+          trivy() { docker run --rm -e TRIVY_USERNAME -e TRIVY_PASSWORD -v ~/.cache/trivy:/root/.cache/trivy \
+                      -v "$PWD:/src:ro" -v /tmp/trivy:/out "$TRIVY_IMAGE" "$@"; }
+          trivy image --download-db-only --quiet
+          {
+            echo "### Lỗ hổng có bản vá trong ảnh \`$TAG\`"
+            echo "Chấp nhận có thời hạn: \`.trivyignore.yaml\`. CRITICAL > 0 thì không deploy."
+            echo
+            echo "| Ảnh | CRITICAL | HIGH |"
+            echo "|---|---:|---:|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          fail=0
+          for name in $(docker buildx bake -f docker-bake.hcl --print 2>/dev/null | jq -r '.target | keys[]'); do
+            trivy image --quiet --skip-db-update --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+              --ignorefile /src/.trivyignore.yaml --format json --output "/out/$name.json" "${REGISTRY}${name}:${TAG}"
+            crit=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")] | length' "/tmp/trivy/$name.json")
+            high=$(jq '[.Results[]?.Vulnerabilities[]? | select(.Severity == "HIGH")] | length' "/tmp/trivy/$name.json")
+            echo "| $name | $crit | $high |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$crit" -gt 0 ]; then
+              fail=1
+              echo "::error::$name có $crit lỗ hổng CRITICAL"
+              jq -r '.Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL")
+                     | "  \(.VulnerabilityID) \(.PkgName) \(.InstalledVersion) → \(.FixedVersion)"' "/tmp/trivy/$name.json"
+            fi
+          done
+          exit "$fail"
+
+  deploy:
+    # Chỉ khi MỌI kiểm tra đều qua: test, chart, cấu hình, quét ảnh
+    needs: [backend, frontend, helm, config, images, scan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: deploy-k3d
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Cập nhật tag ảnh của môi trường k3d (Argo CD tự triển khai)
+        env:
+          REGISTRY: ${{ needs.images.outputs.registry }}
+          TAG: ${{ needs.images.outputs.tag }}
+        run: |
+          f=deploy/gitops/envs/k3d/values.yaml
+          current=$(yq '.image.tag' "$f")
+          # Lượt chạy cũ xong muộn hơn lượt mới thì không được kéo môi trường về bản cũ
+          if git cat-file -e "${current#sha-}^{commit}" 2>/dev/null \
+             && git merge-base --is-ancestor "$GITHUB_SHA" "${current#sha-}"; then
+            echo "Môi trường đang chạy $current (mới hơn hoặc bằng $TAG) – bỏ qua"
+            exit 0
+          fi
+          yq -i '.image.registry = strenv(REGISTRY) | .image.tag = strenv(TAG)' "$f"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "deploy(k3d): $TAG" -m "Ảnh ${REGISTRY}*:$TAG đã qua test và quét Trivy. Commit nguồn: $GITHUB_SHA"
+          # Commit bằng GITHUB_TOKEN không kích hoạt workflow mới → không lặp vô hạn
+          for i in 1 2 3 4 5; do
+            if git push origin HEAD:main; then
+              echo "### Môi trường k3d → \`$TAG\` (Argo CD đồng bộ trong ~1 phút)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep $((i * 3))
+            git pull --rebase origin main
+          done
+          exit 1

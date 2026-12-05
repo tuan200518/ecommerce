@@ -1,0 +1,17 @@
+# Môi trường "k3d" do Argo CD quản lý (xem deploy/gitops/README.md). Ghi đè lên deploy/helm/shop/values.yaml.
+#
+# image.registry / image.tag do CI cập nhật: job "deploy" trong .github/workflows/ci.yml (sau khi test + quét ảnh qua)
+# commit file này lên main ("deploy(k3d): sha-…"); Argo CD thấy commit mới và cuộn bản mới. Rollback = git revert.
+# Không để dòng trống: yq (dùng trong CI) xóa dòng trống → commit cập nhật tag sẽ lẫn thay đổi thừa.
+image:
+  registry: ghcr.io/tuan200518/ecommerce/
+  prefix: ""
+  tag: sha-0000000
+  pullPolicy: IfNotPresent
+  # Chỉ cần khi package GHCR để private: deploy/gitops/argocd-up.sh tạo Secret này nếu có GHCR_TOKEN
+  pullSecrets: [ghcr-pull]
+publicUrl: http://localhost:8000
+# Một node 10 GB chạy cả hệ thống + Argo CD: đợt 5 JVM khởi động cùng lúc đã làm CPU bão hòa → cuộn 3 service mỗi đợt
+rolloutBatchSize: 3
+# Máy cá nhân: 1 bản sao mỗi service (thử nhiều bản sao: thêm ví dụ "order-service: 2" rồi commit)
+replicas: {}

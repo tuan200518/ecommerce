@@ -1,0 +1,9 @@
+apiVersion: v2
+name: shop
+description: >-
+  Nền tảng thương mại điện tử hướng sự kiện: 19 microservice Spring Boot + Kafka (KRaft) + PostgreSQL + Redis + frontend
+  React/Nginx. Một chart cho cả hệ thống; danh sách service nằm trong values.yaml.
+type: application
+version: 0.1.0
+appVersion: "2.4"
+kubeVersion: ">=1.29.0-0"

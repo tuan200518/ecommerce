@@ -1,0 +1,178 @@
+{{- /*
+Mỗi mục trong .Values.services → Deployment + Service (+ PodDisruptionBudget khi ≥ 2 bản sao).
+*/ -}}
+{{- $root := . }}
+{{- $i := 0 }}
+{{- range $name, $svc := .Values.services }}
+{{- $ctx := dict "root" $root "name" $name "svc" $svc }}
+{{- $replicas := include "shop.replicas" $ctx | int }}
+{{- $uses := $svc.uses | default list }}
+{{- $mgmtPort := $svc.managementPort | default $svc.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+    {{- include "shop.selector" $ctx | nindent 4 }}
+    app.kubernetes.io/component: {{ $svc.role | default "backend" }}
+  {{- with $root.Values.rolloutBatchSize }}
+  annotations:
+    # Argo CD cuộn theo đợt: đợt k gồm service thứ (k-1)*N … k*N-1 theo tên (xem rolloutBatchSize trong values)
+    argocd.argoproj.io/sync-wave: {{ add 1 (div $i .) | quote }}
+  {{- end }}
+spec:
+  replicas: {{ $replicas }}
+  revisionHistoryLimit: 3
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0   # bản mới phải sẵn sàng (readiness) rồi bản cũ mới tắt
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- include "shop.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "shop.labels" $ctx | nindent 8 }}
+        {{- include "shop.selector" $ctx | nindent 8 }}
+        app.kubernetes.io/component: {{ $svc.role | default "backend" }}
+        {{- range $uses }}
+        shop.local/uses-{{ . }}: "true"
+        {{- end }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $mgmtPort | quote }}
+        prometheus.io/path: /actuator/prometheus
+    spec:
+      # Không tiêm biến kiểu REDIS_PORT=tcp://10.43.x.x:6379 cho mỗi Service trong namespace: service đọc
+      # ${REDIS_PORT:6379} và sẽ nhận nhầm giá trị đó.
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      {{- with $root.Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- range . }}
+        - name: {{ . }}
+        {{- end }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ $root.Values.java.terminationGracePeriodSeconds }}
+      securityContext:
+        fsGroup: 1001
+      {{- if or (has "postgres" $uses) (has "kafka" $uses) (has "redis" $uses) }}
+      initContainers:
+        {{- if has "postgres" $uses }}
+        {{- include "shop.waitFor" (dict "root" $root "host" "postgres" "port" 5432) | nindent 8 }}
+        {{- end }}
+        {{- if has "kafka" $uses }}
+        {{- include "shop.waitFor" (dict "root" $root "host" "kafka" "port" 9092) | nindent 8 }}
+        {{- end }}
+        {{- if has "redis" $uses }}
+        {{- include "shop.waitFor" (dict "root" $root "host" "redis" "port" 6379) | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: app
+          image: {{ include "shop.image" $ctx }}
+          imagePullPolicy: {{ $root.Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+            {{- if $svc.managementPort }}
+            - name: management
+              containerPort: {{ $svc.managementPort }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: shop-common
+          env:
+            {{- if $svc.db }}
+            - name: DB_URL
+              value: jdbc:postgresql://postgres:5432/{{ $svc.db }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ $root.Values.secrets.existingSecret }}, key: postgres-password }
+            {{- end }}
+            {{- range $envName, $key := $svc.secretEnv }}
+            - name: {{ $envName }}
+              valueFrom:
+                secretKeyRef: { name: {{ $root.Values.secrets.existingSecret }}, key: {{ $key }} }
+            {{- end }}
+            {{- range $envName, $value := $svc.env }}
+            - name: {{ $envName }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if eq ($svc.role | default "") "gateway" }}
+            - name: CORS_ORIGINS
+              value: {{ $root.Values.publicUrl | quote }}
+            {{- range $other, $o := $root.Values.services }}
+            {{- if and (ne ($o.role | default "") "gateway") (or (ne ($o.role | default "") "client") $o.routed) }}
+            - name: {{ include "shop.urlEnv" $other }}
+              value: http://{{ $other }}:{{ $o.port }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if eq $name "auth-service" }}
+            - name: PUBLIC_URL
+              value: {{ $root.Values.publicUrl | quote }}
+            {{- end }}
+          # Spring Boot bật nhóm health liveness/readiness khi chạy trên Kubernetes (phát hiện qua biến
+          # KUBERNETES_SERVICE_HOST). Liveness KHÔNG kiểm tra DB/Kafka: hạ tầng chập chờn không được làm
+          # Kubernetes khởi động lại hàng loạt pod – readiness chỉ rút pod khỏi Service.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: {{ $mgmtPort }} }
+            {{- toYaml $root.Values.java.startupProbe | nindent 12 }}
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: {{ $mgmtPort }} }
+            {{- toYaml $root.Values.java.livenessProbe | nindent 12 }}
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: {{ $mgmtPort }} }
+            {{- toYaml $root.Values.java.readinessProbe | nindent 12 }}
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sleep", "{{ $root.Values.java.preStopSleepSeconds }}"]
+          resources:
+            {{- toYaml ($svc.resources | default $root.Values.java.resources) | nindent 12 }}
+          securityContext:
+            {{- include "shop.jvmSecurityContext" $ctx | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp   # Tomcat, JVM, Kafka Streams state (analytics) – hệ thống file gốc chỉ đọc
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+    {{- include "shop.selector" $ctx | nindent 4 }}
+spec:
+  selector:
+    {{- include "shop.selector" $ctx | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+{{- if gt $replicas 1 }}
+---
+# Khi drain node / nâng cấp cụm: luôn giữ ít nhất 1 bản sao chạy
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "shop.selector" $ctx | nindent 6 }}
+{{- end }}
+{{- $i = add1 $i }}
+{{- end }}

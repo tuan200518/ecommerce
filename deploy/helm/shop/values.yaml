@@ -1,0 +1,256 @@
+# Giá trị mặc định cho cụm thử nghiệm cục bộ (k3d, xem deploy/local/k3d-up.sh).
+# Môi trường thật: ghi đè bằng -f values-<môi-trường>.yaml (registry ảnh, số bản sao, tài nguyên, URL công khai...).
+
+image:
+  # Ảnh của service: <registry><prefix><tên service>:<tag>. Mặc định = tên ảnh do "docker compose build" tạo ra,
+  # nạp vào k3d bằng "k3d image import". Dùng registry thật: registry: ghcr.io/<tài-khoản>/  prefix: ""
+  registry: ""
+  prefix: shop-platform-
+  tag: latest
+  # Tag "latest" mặc định là Always (luôn kéo ảnh) → không chạy được với ảnh chỉ có trong cụm
+  pullPolicy: IfNotPresent
+  # Secret kiểu docker-registry để kéo ảnh từ registry riêng tư (ví dụ package GHCR để private).
+  # Secret không tồn tại thì kubelet chỉ cảnh báo và kéo ẩn danh – ảnh public vẫn chạy.
+  pullSecrets: []
+
+# Secret tạo NGOÀI Helm để mật khẩu không nằm trong lịch sử release (xem deploy/local/k3d-up.sh).
+# Các khóa cần có: postgres-password, redis-password, jwt-secret, mfa-key, alert-webhook-token
+secrets:
+  existingSecret: shop-secrets
+
+# URL người dùng mở website (link trong email, CORS)
+publicUrl: http://localhost:8000
+
+ingress:
+  enabled: true
+  className: traefik   # ingress controller có sẵn của k3s
+  host: ""             # rỗng = mọi host
+
+# Cấu hình chung cho mọi JVM
+java:
+  # Tối ưu cho máy ít RAM (docs/OPTIMIZATION.md). Tải thật lớn: bỏ -XX:TieredStopAtLevel=1
+  opts: "-Xms32m -Xmx320m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:ReservedCodeCacheSize=48m -Xss512k -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30"
+  # RSS đo được 200–300 MiB/service. Không đặt giới hạn CPU: JVM khởi động tốn CPU, bị throttle thì khởi động rất lâu.
+  resources:
+    requests: { cpu: 50m, memory: 288Mi }
+    limits: { memory: 512Mi }
+  # JVM chỉ dùng C1 trên máy yếu khởi động 60–100 giây khi cả 19 service lên cùng lúc
+  startupProbe: { periodSeconds: 5, failureThreshold: 72, timeoutSeconds: 3 }    # tối đa 6 phút
+  # Liveness phải khoan dung (chỉ để bắt JVM treo thật): 3 s × 3 lần làm kubelet giết các JVM chỉ đang CHẬM khi node
+  # thiếu CPU → khởi động lại càng tốn CPU → pod khác trượt theo (đo được khi rollback qua Argo CD: 39 lần giết, 05/12).
+  # Readiness vẫn nhanh: pod chậm chỉ bị gỡ khỏi Service, không bị giết.
+  livenessProbe: { periodSeconds: 10, failureThreshold: 6, timeoutSeconds: 5 }
+  readinessProbe: { periodSeconds: 5, failureThreshold: 3, timeoutSeconds: 3 }
+  # preStop chờ vài giây để Service/Ingress gỡ pod khỏi danh sách trước khi Spring nhận SIGTERM
+  # (tránh request rơi vào pod đang tắt). Tổng phải nhỏ hơn terminationGracePeriodSeconds.
+  preStopSleepSeconds: 5
+  terminationGracePeriodSeconds: 30
+
+database:
+  user: shop
+  poolSize: 5   # 17 service × 5 (× số bản sao) phải nhỏ hơn postgres.maxConnections
+
+kafka:
+  bootstrap: kafka:9092
+
+# ------------------------------------------------------------------ Microservice
+# port: cổng HTTP. db: database riêng (tạo tự động). uses: hạ tầng service cần (quyết định NetworkPolicy + initContainer
+# chờ hạ tầng). secretEnv: biến môi trường → khóa trong Secret. replicas: mọi service trừ simulator chạy được ≥ 2.
+services:
+  api-gateway:
+    port: 8080
+    managementPort: 9080          # actuator ở cổng riêng, không qua Ingress
+    role: gateway
+    uses: [redis]
+    secretEnv: { JWT_SECRET: jwt-secret, REDIS_PASSWORD: redis-password }
+    env:
+      REDIS_HOST: redis
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_LOGIN_PER_MINUTE: "300"
+      RATE_LIMIT_ORDERS_PER_MINUTE: "20"
+      RATE_LIMIT_DEFAULT_PER_MINUTE: "3000"
+  auth-service:
+    port: 8081
+    db: auth_db
+    uses: [postgres, kafka, redis, smtp]
+    secretEnv: { JWT_SECRET: jwt-secret, MFA_KEY: mfa-key, REDIS_PASSWORD: redis-password }
+    env:
+      REDIS_HOST: redis
+      AUTH_MAX_FAILED_LOGINS: "5"
+      AUTH_LOCK_DURATION: PT5M
+      AUTH_MFA_REQUIRED_ROLES: ""
+      AUTH_COOKIE_SECURE: "false"   # true khi chạy HTTPS
+      SEED_DATA: "true"             # false khi triển khai thật: không tạo tài khoản mẫu có mật khẩu công khai
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_AUTH: "false"
+      SMTP_STARTTLS: "false"
+  user-service:
+    port: 8082
+    db: user_db
+    uses: [postgres, kafka]
+  product-service:
+    port: 8083
+    db: product_db
+    uses: [postgres, kafka, redis]
+    secretEnv: { REDIS_PASSWORD: redis-password }
+    env:
+      REDIS_HOST: redis
+      SEED_DATA: "true"
+  cart-service:
+    port: 8084
+    db: cart_db
+    uses: [postgres, kafka]
+  order-service:
+    port: 8085
+    db: order_db
+    uses: [postgres, kafka]
+    env:
+      ORDER_TIMEOUT: PT2M
+      ORDER_REVIEW_TIMEOUT: PT30M
+      FRAUD_CHECK_ENABLED: "true"
+      PROMOTION_CHECK_ENABLED: "true"
+  inventory-service:
+    port: 8086
+    db: inventory_db
+    uses: [postgres, kafka]
+  payment-service:
+    port: 8087
+    db: payment_db
+    uses: [postgres, kafka]
+    env:
+      PAYMENT_FAILURE_RATE: "0.1"
+      PAYMENT_DELAY_MS: "50"
+  notification-service:
+    port: 8088
+    db: notification_db
+    uses: [postgres, kafka, redis, smtp]
+    secretEnv: { REDIS_PASSWORD: redis-password, ALERT_WEBHOOK_TOKEN: alert-webhook-token }
+    env:
+      REDIS_HOST: redis
+      SHOP_CLUSTER_BROADCAST: redis   # SSE tới mọi bản sao qua Redis Pub/Sub
+      ALERT_EMAIL_TO: admin@shop.local
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_AUTH: "false"
+      SMTP_STARTTLS: "false"
+  analytics-service:
+    port: 8089
+    db: analytics_db
+    uses: [postgres, kafka]
+    env:
+      ORDER_SPIKE_THRESHOLD: "30"
+      PAYMENT_FAILURE_THRESHOLD: "5"
+      DASHBOARD_SNAPSHOT_ENABLED: "true"
+  fraud-service:
+    port: 8092
+    db: fraud_db
+    uses: [postgres, kafka]
+    env: { FRAUD_REVIEW_SCORE: "70" }
+  loyalty-service:
+    port: 8093
+    db: loyalty_db
+    uses: [postgres, kafka]
+  shipping-service:
+    port: 8094
+    db: shipping_db
+    uses: [postgres, kafka]
+  review-service:
+    port: 8095
+    db: review_db
+    uses: [postgres, kafka]
+  promotion-service:
+    port: 8096
+    db: promotion_db
+    uses: [postgres, kafka]
+    env: { PROMOTION_SEED: "true" }
+  audit-service:
+    port: 8097
+    db: audit_db
+    uses: [postgres, kafka]
+  support-service:
+    port: 8098
+    db: support_db
+    uses: [postgres, kafka, redis]
+    secretEnv: { REDIS_PASSWORD: redis-password }
+    env:
+      REDIS_HOST: redis
+      SHOP_CLUSTER_BROADCAST: redis
+      SUPPORT_SLA_NORMAL: PT2H
+  recommendation-service:
+    port: 8099
+    db: recommendation_db
+    uses: [postgres, kafka]
+    env: { REC_ATTRIBUTION_WINDOW: 24h }
+  # Công cụ tạo lưu lượng (khách / nhân viên ảo) qua Gateway – không phải service nghiệp vụ, luôn 1 bản sao
+  simulator-service:
+    port: 8091
+    role: client
+    routed: true                  # Gateway vẫn định tuyến /api/simulator/** tới đây (trang điều khiển)
+    replicas: 1
+    env:
+      GATEWAY_URL: http://api-gateway:8080
+      SIMULATOR_AUTOSTART: "true"
+      SIMULATOR_SESSIONS_PER_MINUTE: "20"
+
+# Ghi đè số bản sao cho từng service: replicas: { order-service: 2, notification-service: 2 }
+replicas: {}
+defaultReplicas: 1
+
+# Argo CD (deploy/gitops): cuộn bản mới theo đợt, mỗi đợt N service; đợt trước Healthy thì đợt sau mới bắt đầu.
+# Đo trên k3d một node 10 GB: cả 19 service cuộn cùng lúc = thêm 19 JVM khởi động song song → pod mới Pending vì hết RAM,
+# pod cũ trượt liveness vì CPU → request lỗi. Đợt nhỏ còn giúp bản lỗi dừng ngay ở đợt đầu. 0 = tắt. Helm CLI bỏ qua.
+rolloutBatchSize: 5
+
+frontend:
+  image: frontend
+  port: 80
+  replicas: 1
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 64Mi }
+
+# ------------------------------------------------------------------ Hạ tầng trong cụm
+# Môi trường thật thường dùng dịch vụ quản lý (RDS, Cloud SQL, MSK, ElastiCache...): đặt enabled: false và trỏ
+# DB_URL / kafka.bootstrap / REDIS_HOST tới đó.
+postgres:
+  enabled: true
+  image: postgres:16-alpine
+  maxConnections: 200
+  storage: 2Gi
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 768Mi }
+
+kafkaBroker:
+  enabled: true
+  image: apache/kafka:3.9.0
+  clusterId: q1Sh-9_ISia_zwGINzRvyQ
+  partitions: 3
+  heapOpts: "-Xms256m -Xmx768m -XX:G1PeriodicGCInterval=60000"
+  storage: 2Gi
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 1Gi }
+
+redis:
+  enabled: true
+  image: redis:7.4-alpine
+  resources:
+    requests: { cpu: 10m, memory: 16Mi }
+    limits: { memory: 128Mi }
+
+# Hộp thư SMTP giả lập cho email xác thực / cảnh báo (không gửi ra Internet)
+mailpit:
+  enabled: true
+  image: axllent/mailpit:v1.21.8
+
+# Ảnh nhỏ cho initContainer chờ hạ tầng sẵn sàng (Kubernetes không có depends_on như compose)
+waitImage: busybox:1.37
+
+networkPolicy:
+  enabled: true
+  # Namespace của Prometheus được phép scrape /actuator/prometheus (rỗng = không mở)
+  metricsNamespace: ""
+  # Namespace của ingress controller (Traefik trong k3s nằm ở kube-system)
+  ingressNamespace: kube-system

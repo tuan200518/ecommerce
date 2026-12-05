@@ -513,3 +513,162 @@ Test thay `ddl-auto=create-drop` bằng `shop.flyway.clean-before-migrate=true` 
 | order / support chạy 2 bản sao trên DB chưa có lịch sử | Bản sao đầu migrate, bản sao sau thấy `up to date` (lần này hai bản sao khởi động lệch nhau ~15 giây nên không tranh khóa thật – trường hợp tranh khóa do test PostgreSQL ở trên chứng minh) |
 | Cài mới hoàn toàn (project compose riêng, volume trống) | 17/17 service tạo schema bằng V1, `validate` trên PostgreSQL qua, seed chạy, đơn đi tới `CONFIRMED` |
 | Khởi động lại | `Schema "public" is up to date` – không chạy lại gì |
+
+## 14. Triển khai lên Kubernetes (Helm)
+
+Chart [`deploy/helm/shop`](../deploy/helm/shop) triển khai cả hệ thống: 19 service, frontend, PostgreSQL, Kafka (KRaft), Redis, Mailpit. Danh sách service nằm trong `values.yaml` (`services.<tên>`: `port`, `db`, `uses`, `secretEnv`, `env`). Từ danh sách đó chart tự sinh:
+- Deployment, Service, PodDisruptionBudget (khi ≥ 2 bản sao) cho từng service;
+- biến `*_SERVICE_URL` cho Gateway;
+- danh sách database cần tạo;
+- nhãn mà NetworkPolicy dùng.
+
+Thêm service mới chỉ cần thêm một mục.
+
+```bash
+docker compose stop                                   # nhường RAM (~6,5 GB cho cả cụm)
+bash deploy/local/k3d-up.sh                           # tạo cụm k3d, nạp ảnh, tạo Secret từ .env, helm install
+bash deploy/local/k3d-up.sh --set replicas.order-service=2    # chạy lại = helm upgrade
+kubectl -n shop get pods                              # website: http://localhost:8000
+bash deploy/local/k3d-down.sh                         # xóa cụm
+```
+
+### Từ Docker Compose sang Kubernetes
+
+| Compose | Kubernetes |
+|---|---|
+| `depends_on: condition: service_healthy` | `initContainer` chờ cổng TCP của PostgreSQL / Kafka / Redis (`shop.waitFor`) |
+| `healthcheck` | `startupProbe` (cho JVM tới 6 phút khi cả cụm khởi động), `livenessProbe` `/actuator/health/liveness`, `readinessProbe` `/actuator/health/readiness`. Liveness **không** kiểm tra DB/Kafka: hạ tầng chập chờn chỉ làm pod bị rút khỏi Service (readiness), không bị khởi động lại hàng loạt |
+| `stop_grace_period: 30s` | `terminationGracePeriodSeconds: 30` + `preStop: sleep 5` (đợi Service/Ingress gỡ pod trước khi Spring nhận SIGTERM) + `maxUnavailable: 0` |
+| `.env` | Secret `shop-secrets` tạo **ngoài** Helm (`secrets.existingSecret`) → mật khẩu không nằm trong lịch sử release. Mỗi service chỉ nhận khóa nó cần (`secretEnv`): `jwt-secret` chỉ cho gateway và auth |
+| mạng `edge` / `default` | NetworkPolicy (bên dưới) |
+| `db-init` chạy mỗi lần `up` | `initdb` lần cài đầu + Job hook `pre-upgrade` khi `helm upgrade`. SQL truyền thẳng vào Job vì hook chạy trước khi ConfigMap mới được áp |
+| cổng 3000 của frontend | Ingress (Traefik của k3s) → frontend; Nginx phân giải Gateway qua `kube-dns` lúc chạy |
+
+Mọi pod JVM:
+- `runAsNonRoot` (uid 1001 của image), `readOnlyRootFilesystem` (`/tmp` là `emptyDir`), bỏ mọi capability, `seccompProfile: RuntimeDefault`, không mount token ServiceAccount;
+- `requests` 288Mi / `limits` 512Mi (RSS đo được 200–300 MiB), không giới hạn CPU vì JVM bị throttle thì khởi động rất lâu.
+
+### NetworkPolicy
+
+Mặc định chặn mọi kết nối vào (`default-deny-ingress`), rồi mở từng đường: Ingress controller → frontend → gateway → service nghiệp vụ. Pod có nhãn `shop.local/uses-<postgres|kafka|redis|smtp>` mới vào được hạ tầng tương ứng; các nhãn này do chart gắn theo `uses` trong values. Đã kiểm bằng pod thử, cùng một image, chỉ khác nhãn:
+
+| Pod thử | postgres | kafka | redis | order-service | api-gateway | frontend |
+|---|---|---|---|---|---|---|
+| không nhãn | chặn | chặn | chặn | chặn | chặn | chặn |
+| `uses-postgres`, `uses-redis` | **mở** | chặn | **mở** | chặn | chặn | chặn |
+| `component=gateway` | chặn | chặn | chặn | **mở** | chặn | chặn |
+
+Giới hạn:
+- Chính sách dựa trên nhãn, nên ai được quyền tạo pod trong namespace thì tự gắn được nhãn. Phải kèm RBAC chặt.
+- Chiều ra (egress) đang mở, vì pod cần DNS và có thể gọi Slack/Telegram khi bật cảnh báo.
+- Thực thi NetworkPolicy cần CNI hỗ trợ. k3s có sẵn (đã kiểm ở trên); với cụm khác cần kiểm lại bằng pod thử như bảng trên – có cụm tạo object NetworkPolicy nhưng không thực thi.
+
+### Bẫy đã gặp khi chạy thật
+
+- **`enableServiceLinks: false`**. Kubernetes tiêm biến `<SERVICE>_PORT=tcp://10.43.x.x:6379` cho mọi Service trong namespace. Service đọc `${REDIS_PORT:6379}` sẽ nhận nhầm giá trị đó, và script khởi động của image Kafka cũng hiểu sai `KAFKA_PORT`.
+- **`helm lint` không bắt được khóa YAML trùng** (`app.kubernetes.io/instance` có trong cả hai nhóm nhãn). `kubeconform -strict` bắt được: 43/60 manifest lỗi. CI chạy cả hai.
+- **Nạp ảnh vào k3d**:
+  - Với containerd image store của Docker Desktop, `docker save` ảnh nhiều kiến trúc gây lỗi `content digest not found`, nên phải `docker save --platform linux/<arch>`.
+  - k3d vẫn in `Successfully imported` khi việc nạp lỗi, nên script tự kiểm tra từng ảnh trong node.
+
+### Kết quả kiểm tra trên k3d (k3s v1.35, một node)
+
+| Kiểm tra | Kết quả |
+|---|---|
+| `helm lint` + `kubeconform -strict` (K8s 1.35) | 60/60 manifest hợp lệ (62/62 với 2 bản sao + mở metrics) |
+| Cài từ đầu | 24/24 pod sẵn sàng sau ~3 phút, 0 lần khởi động lại; Flyway tạo schema 17 DB |
+| Từ ngoài vào qua Ingress (`localhost:8000`) | Trang chủ 200, đăng nhập lấy được token, 21 sản phẩm, API ADMIN 200; không token → 401 |
+| Saga trong cụm | Đơn của simulator đi tới `CONFIRMED`, outbox không tồn đọng |
+| `kubectl rollout restart` gateway (1 bản sao) giữa lúc gọi API liên tục | 89/89 request trả 200. Đối chứng: xóa thẳng pod gateway → 7 lỗi 502 + 1 timeout |
+| `helm upgrade` lên 2 bản sao (order, notification, support) | Hook `db-init` chạy xong (qua được NetworkPolicy), có PDB, đúng 1 leader outbox (định danh = tên pod) |
+| RAM | 27 pod ~6,4 GB; node 79% |
+
+Bước tiếp theo:
+- giám sát trong cụm (kube-prometheus-stack + ServiceMonitor thay cho `dns_sd_configs`);
+- ~~CI build và đẩy ảnh lên registry~~ – xong, xem mục 15;
+- HPA cho gateway;
+- Kafka 3 broker hoặc Kafka được quản lý;
+- triển khai lên cloud.
+
+## 15. CI/CD và GitOps (GHCR + Argo CD)
+
+Từ bước này, cụm Kubernetes không nhận `helm upgrade` từ người nữa. **Git là nguồn sự thật duy nhất**: CI build và kiểm tra ảnh rồi ghi tag mới vào git; Argo CD chạy trong cụm và đưa cụm về đúng như git. Cách dùng hằng ngày nằm trong [deploy/gitops/README.md](../deploy/gitops/README.md).
+
+```
+push main → ci.yml: backend │ frontend │ helm │ config │ images → scan ──→ deploy
+                                                   (GHCR)  (Trivy)   commit "deploy(k3d): sha-…"
+                                                                            ↓
+                                                Argo CD (hỏi git mỗi ~60 s) → cuộn theo đợt
+```
+
+### Build ảnh (`docker-bake.hcl`)
+
+- **Build cả 20 ảnh bằng một lệnh `docker buildx bake`.** Stage Maven giống nhau ở 19 ảnh service, nên BuildKit chỉ chạy nó một lần. Đo bằng cách ép build lại: 1 lượt `mvn package` mất 245 giây, 18 target còn lại báo `CACHED`.
+- **`FROM --platform=$BUILDPLATFORM` ở stage build.** Ảnh arm64, dành cho máy ARM trên cloud, chỉ phải giả lập QEMU cho stage cuối gồm vài lệnh nhẹ. 20 ảnh × 2 kiến trúc build trong 1 phút 56 giây (cache ấm). Ảnh arm64 chạy được Java 21 dưới QEMU.
+- **Tên và tag ảnh.** Tên là `ghcr.io/<chủ>/<repo>/<service>`, tag `sha-<7 ký tự commit>` là bất biến và truy ngược được về commit; ngoài ra có `main` và `latest`. Ảnh kèm SBOM và provenance. Pull request chỉ build amd64, không push.
+- **Luôn ghi `-f docker-bake.hcl`.** Nếu thiếu, bake tự đọc thêm `docker-compose.yml` và gộp các target trùng tên. CI so danh sách target với `services:` của chart.
+
+### Quét lỗ hổng (Trivy)
+
+Lần quét đầu tiên trên ảnh hiện có, Trivy báo CRITICAL ở mọi ảnh, chủ yếu do Spring Boot 3.5.6, Tomcat, Netty, Spring Cloud Gateway (có CVE-2025-41243), bcprov và nginx 1.27-alpine. Đã xử lý như sau:
+
+| Bước | order-service (CRITICAL/HIGH) | api-gateway | frontend |
+|---|---|---|---|
+| Ban đầu | 9 / 31 | 6 / 35 | 3 / 77 |
+| Spring Boot 3.5.16, Spring Cloud 2025.0.3 | 7 / 10 | 4 / 11 | — |
+| Ghim `tomcat.version`, `netty.version`, `bouncycastle.version` (bản vá cùng dòng) | 2 / 9 | 2 / 5 | — |
+| nginx 1.30-alpine + `apk upgrade` | — | — | 0 / 0 |
+
+2–3 CVE còn lại thuộc Spring Framework 6.2 và chỉ được vá ở 7.x, tức là phải lên Spring Boot 4. Đã kiểm tra code không dùng các tính năng bị ảnh hưởng (XsltView, SSE kèm view fragment, WebFlux functional endpoint trên DispatcherServlet), nên các CVE này được ghi vào `.trivyignore.yaml` kèm lý do và **hết hạn ngày 31/03/2027**.
+
+Chính sách chặn: còn CRITICAL đã có bản vá thì job `deploy` không chạy. HIGH chỉ được báo trong bảng tóm tắt. Đối chứng: bỏ file ignore thì Trivy trả exit 1. 191 test vẫn qua sau khi nâng thư viện.
+
+### Deploy = một commit
+
+Job `deploy` chỉ chạy khi mọi job khác đều qua. Nó dùng `yq` sửa `image.tag` trong `deploy/gitops/envs/k3d/values.yaml` (diff đúng 1 dòng) rồi push lên `main`.
+
+- **Không quay về bản cũ.** Nếu lượt CI chạy sau mang commit là tổ tiên của bản đang chạy, job bỏ qua. Đã thử với một repo git tạm: chạy lại bản cũ hoặc trùng thì bỏ qua; bản mới hơn hoặc lần đầu (tag `sha-0000000`) thì cập nhật.
+- **Không tạo vòng lặp CI.** Commit đẩy bằng `GITHUB_TOKEN` không kích hoạt workflow mới.
+
+### Argo CD
+
+- **Application.** `apps/shop.yaml` dùng hai nguồn: chart, và `$values` để đọc file values ngoài thư mục chart. Bật `automated` + `prune` + `selfHeal`. Bí mật không nằm trong git; script tạo Secret từ `.env`.
+- **Thứ tự đồng bộ.**
+  - Sóng -1: Postgres, và job `db-init` (hook `Sync`, tự chờ `pg_isready`).
+  - Sóng 0: hạ tầng còn lại và frontend.
+  - Các service: chia **đợt** theo `rolloutBatchSize` (mặc định 5, môi trường k3d dùng 3); Argo CD chờ đợt trước Healthy mới chuyển sang đợt sau.
+- **Nhận quản lý cụm đang chạy bằng Helm.** `argocd-up.sh` chỉ xóa hồ sơ release của Helm (giữ tài nguyên) và các PDB, rồi tạo Application. Từ đó `k3d-up.sh` từ chối chạy trên cụm này.
+
+### Kiểm tra trên k3d (một node, máy ảo Docker 10 GB / 16 vCPU)
+
+Thử trước khi có GitHub thật: Gitea tạm trong cụm đóng vai GitHub; ảnh build với đúng tên GHCR rồi nạp sẵn vào node.
+
+| Kiểm tra | Kết quả |
+|---|---|
+| `argocd-up.sh` trên cụm đang chạy bằng Helm | Argo CD v3.6.4 cài trong ~1 phút; nhận quản lý namespace `shop`; `db-init` chạy ở sóng -1 trước các service |
+| Commit `deploy(k3d): sha-local2` | ~2 phút sau commit, Argo CD bắt đầu đồng bộ (đang chờ hết backoff vì repo vừa không truy cập được); 5,5 phút sau commit toàn hệ thống Healthy với ảnh mới; website, đăng nhập, API ADMIN, UI Argo CD (`argocd.localhost:8000`) đều 200 |
+| Khởi động nguội theo đợt (19 service từ 0 bản sao) | Đợt 5: 4 đợt xong trong 2 phút 50 giây; đợt 3: 7 đợt trong ~5 phút, không lần khởi động lại nào |
+| `git revert` commit deploy (rollback) | Argo CD áp lại tag cũ cho mọi Deployment chỉ từ commit đó. Lượt này trùng lúc cụm quá tải (dòng dưới) nên phải tạm tắt auto-sync để cứu cụm; khi bật lại, cụm về đúng tag cũ theo git |
+| Gọi API liên tục khi **không** cuộn bản mới | 529/530 trả 200 |
+| Gọi API liên tục khi cuộn **cả 19 service** sang bản mới | Tất cả cùng lúc: **74 % lỗi**, cụm rơi vào vòng xoáy khởi động lại, phải can thiệp. Đợt 5 + liveness cũ: ~50 % lỗi, 39 pod bị liveness giết. Đợt 3 + liveness khoan dung: không còn vòng xoáy, nhưng vẫn ~34 % request timeout (dừng giữa chừng) |
+
+**Kết luận trung thực.** Cơ chế GitOps chạy đúng: đồng bộ, thứ tự sóng, hook, nhận quản lý cụm, rollback bằng `git revert`, chặn quay về bản cũ. Nhưng **cụm một node trên laptop không cuộn được cả 19 JVM mà không gián đoạn**. Mỗi đợt JVM khởi động làm CPU tranh chấp tới 65–87 % (PSI) và đẩy bộ nhớ ra swap, nên các pod đang phục vụ trả lời chậm quá 5 giây.
+
+Ở bước 4, cuộn một service (gateway) vẫn đạt 89/89 request thành công. Trên cụm nhiều node, hoặc khi chỉ các service thay đổi mới cuộn (xem "bước tiếp theo"), vấn đề này không xuất hiện ở quy mô đó. `selfHeal` (tự hoàn tác `kubectl scale` bằng tay) mới chỉ được dùng gián tiếp khi phải tắt auto-sync lúc cứu cụm, chưa đo riêng.
+
+### Bẫy đã gặp
+
+- **Liveness quá gắt gây lỗi dây chuyền.** Cấu hình 3 giây × 3 lần làm kubelet giết các JVM chỉ đang *chậm*; khởi động lại càng tốn CPU, kéo các pod khác trượt theo. Giờ liveness là 5 giây × 6 lần, tức 60 giây mới giết, còn readiness vẫn nhanh để chỉ gỡ pod khỏi Service.
+- **Probe mặc định của Argo CD có timeout 1 giây.** repo-server và server bị giết khi node bận, rơi vào CrashLoopBackOff tới 5 phút, và Argo CD không đọc được git. Đã nới timeout trong `argocd/values.yaml`.
+- **Frontend thiếu `preStop`.** Khi nginx cũ dừng, Traefik vẫn còn gửi request tới nó, gây 502. Đã thêm `sleep` giống các service Java.
+- **Image hỏng sau khi máy ảo Docker hết RAM giữa lúc nạp ảnh.** Lớp đã giải nén dở bị containerd dùng lại vì cùng mã băm nội dung, kết quả là `Invalid or corrupt jarfile` (jar 74 MB thay vì 81 MB). Đừng nạp ảnh khi cả hệ thống đang chạy. Ảnh kéo từ registry thì không gặp lỗi này.
+- **`helm --repo` vẫn dò cache của repo trùng URL** đã `helm repo add` trước đó. Script dùng chart OCI `oci://ghcr.io/argoproj/argo-helm/argo-cd` để không phụ thuộc trạng thái `helm repo` trên từng máy.
+- **`yq -i` xóa dòng trống**, nên file values do CI sửa không được có dòng trống, để mỗi commit deploy chỉ đổi đúng 1 dòng.
+
+### Bước tiếp theo
+
+- **Build có thể tái lập** (`project.build.outputTimestamp`) và deploy theo digest: service không đổi sẽ ra ảnh giống hệt và không phải cuộn lại. Đây là cách giải quyết gốc cho kết quả đo ở trên.
+- Ký ảnh bằng cosign, và để Kyverno kiểm tra chữ ký khi pod khởi động.
+- Sealed Secrets hoặc External Secrets thay cho Secret tạo tay từ `.env`.
+- Webhook GitHub → Argo CD khi cụm có địa chỉ công khai.
+- Giám sát trong cụm (kube-prometheus-stack), và cụm nhiều node trên cloud.

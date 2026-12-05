@@ -92,6 +92,10 @@ Nâng cấp từ bản trước: chạy `scripts/init-env` (tự đổi mật kh
 
 **Schema DB do Flyway quản lý** (`services/<service>/src/main/resources/db/migration/V<n>__<mô_tả>.sql`; Hibernate chỉ kiểm tra entity khớp bảng). Nâng cấp từ bản dùng `ddl-auto: update`: chỉ cần `docker compose up -d --build` — DB đang có được đánh mốc phiên bản 0, V1 chạy dạng `IF NOT EXISTS` nên không đổi bảng nào, dữ liệu giữ nguyên. Đổi schema = thêm file `V<n+1>__...sql`, không sửa file đã phát hành. Chi tiết: mục 13 [ARCHITECTURE](docs/ARCHITECTURE.md).
 
+**Chạy trên Kubernetes** (Helm chart [deploy/helm/shop](deploy/helm/shop); cần k3d, kubectl, helm): `docker compose stop` rồi `bash deploy/local/k3d-up.sh` → http://localhost:8000. Script tạo cụm k3d, nạp ảnh, tạo Secret từ `.env` và cài chart; xóa cụm: `bash deploy/local/k3d-down.sh`. Probe liveness/readiness, NetworkPolicy chặn mặc định, rolling update không rớt request. Chi tiết: mục 14 [ARCHITECTURE](docs/ARCHITECTURE.md).
+
+**CI/CD + GitOps**: mỗi lần push lên `main`, CI chạy test, build 20 ảnh (amd64 + arm64, kèm SBOM) đẩy lên GHCR, quét bằng Trivy (có lỗ hổng CRITICAL đã có bản vá thì dừng), rồi commit tag ảnh mới vào [deploy/gitops](deploy/gitops). Argo CD trong cụm thấy commit đó và cuộn bản mới theo từng đợt. Rollback chỉ cần `git revert`. Cài đặt: `bash deploy/gitops/argocd-up.sh` → giao diện Argo CD ở http://argocd.localhost:8000. Hướng dẫn: [deploy/gitops/README.md](deploy/gitops/README.md); chi tiết: mục 15 [ARCHITECTURE](docs/ARCHITECTURE.md).
+
 ## 2. Thử luồng đặt hàng xuyên dịch vụ
 
 1. Đăng nhập `customer@shop.local` → thêm sản phẩm vào giỏ → **Đặt hàng**.

@@ -1,0 +1,37 @@
+# Argo CD cho cụm k3d cục bộ (chart argo/argo-cd, phiên bản ghim trong deploy/gitops/argocd-up.sh).
+# Tối giản để tiết kiệm RAM: không Dex (đăng nhập bằng tài khoản admin), không notifications, không ApplicationSet.
+
+global:
+  # Trình duyệt tự trỏ *.localhost về 127.0.0.1 → http://argocd.localhost:8000 (qua Traefik như website)
+  domain: argocd.localhost
+
+configs:
+  params:
+    # Cụm cục bộ chỉ có HTTP. Môi trường thật: TLS ở Ingress (cert-manager) hoặc để argocd-server tự phục vụ TLS.
+    server.insecure: true
+  cm:
+    # GitHub không gọi webhook vào máy cá nhân được → Argo CD tự hỏi git. Mặc định 120s + tối đa 60s ngẫu nhiên.
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 10s
+
+dex:
+  enabled: false
+
+notifications:
+  enabled: false
+
+applicationSet:
+  replicas: 0
+
+# Probe mặc định của chart có timeout 1 giây: trên cụm một node đang bận (vd 19 JVM vừa khởi động) repo-server và
+# server bị kubelet giết liên tục → CrashLoopBackOff tới 5 phút, Argo CD không đọc được git (đo được ngày 05/12).
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+  livenessProbe: { timeoutSeconds: 5, failureThreshold: 6 }
+  readinessProbe: { timeoutSeconds: 5 }
+
+repoServer:
+  livenessProbe: { timeoutSeconds: 5, failureThreshold: 6 }
+  readinessProbe: { timeoutSeconds: 5 }

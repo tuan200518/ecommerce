@@ -1,0 +1,16 @@
+{{- $ctx := dict "root" . "name" "shop-common" }}
+# Biến môi trường chung cho mọi JVM (mật khẩu KHÔNG ở đây – xem Secret)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-common
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+data:
+  KAFKA_BOOTSTRAP: {{ .Values.kafka.bootstrap | quote }}
+  DB_USER: {{ .Values.database.user | quote }}
+  SPRING_DATASOURCE_HIKARI_MAXIMUMPOOLSIZE: {{ .Values.database.poolSize | quote }}
+  SPRING_DATASOURCE_HIKARI_MINIMUMIDLE: "1"
+  JAVA_OPTS: {{ .Values.java.opts | quote }}
+  # Không phụ thuộc việc Spring tự phát hiện Kubernetes: luôn có /actuator/health/liveness và /readiness
+  MANAGEMENT_ENDPOINT_HEALTH_PROBES_ENABLED: "true"

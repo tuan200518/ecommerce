@@ -1,0 +1,152 @@
+{{- if .Values.postgres.enabled }}
+{{- $ctx := dict "root" . "name" "postgres" }}
+# Tạo database còn thiếu cho mọi service có "db" trong values (chạy lại an toàn) – cùng vai trò infra/postgres/init.sql
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+  annotations:
+    # Argo CD: dựng CSDL (sóng -1) và chờ nó khỏe rồi mới tạo các service (sóng 0). Helm bỏ qua chú thích này.
+    argocd.argoproj.io/sync-wave: "-1"
+data:
+  init.sql: |
+    {{- include "shop.initSql" . | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+    {{- include "shop.selector" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "shop.selector" $ctx | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "shop.labels" $ctx | nindent 8 }}
+        {{- include "shop.selector" $ctx | nindent 8 }}
+        app.kubernetes.io/component: database
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 70            # nhóm postgres trong ảnh alpine
+      containers:
+        - name: postgres
+          image: {{ .Values.postgres.image }}
+          args: ["-c", "max_connections={{ .Values.postgres.maxConnections }}"]
+          env:
+            - name: POSTGRES_USER
+              value: {{ .Values.database.user | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.secrets.existingSecret }}, key: postgres-password }
+            - name: POSTGRES_DB
+              value: shop
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata   # thư mục con: gốc volume có thể chứa lost+found
+          ports:
+            - { name: postgres, containerPort: 5432 }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U \"$POSTGRES_USER\""] }
+            periodSeconds: 5
+          livenessProbe:
+            exec: { command: ["sh", "-c", "pg_isready -h 127.0.0.1 -U \"$POSTGRES_USER\""] }
+            periodSeconds: 15
+            failureThreshold: 6
+          resources:
+            {{- toYaml .Values.postgres.resources | nindent 12 }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+            - { name: run, mountPath: /var/run/postgresql }
+      volumes:
+        - name: init
+          configMap: { name: postgres-init }
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests:
+            storage: {{ .Values.postgres.storage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  selector:
+    {{- include "shop.selector" $ctx | nindent 4 }}
+  ports:
+    - { name: postgres, port: 5432, targetPort: postgres }
+---
+# Nâng cấp release (helm upgrade) có thêm service mới: tạo database còn thiếu trên volume đã có.
+# Lần cài đầu tiên initdb đã chạy init.sql nên hook chỉ cần cho upgrade. SQL truyền thẳng qua biến môi trường:
+# hook pre-upgrade chạy TRƯỚC khi Helm áp tài nguyên mới, lúc đó ConfigMap postgres-init vẫn là bản cũ.
+# Argo CD (deploy/gitops): có chú thích argocd.argoproj.io/hook thì Argo bỏ qua helm.sh/hook. Nếu để Argo tự đổi
+# pre-upgrade → PreSync, lần đồng bộ đầu tiên job chạy khi CHƯA có Postgres. Vì vậy job là hook Sync ở sóng -1:
+# chạy cùng lúc với Postgres (tự chờ pg_isready), xong thì Argo mới tạo các service ở sóng 0.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-init
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: 6
+  template:
+    metadata:
+      labels:
+        {{- include "shop.labels" $ctx | nindent 8 }}
+        shop.local/uses-postgres: "true"
+    spec:
+      restartPolicy: OnFailure
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      containers:
+        - name: psql
+          image: {{ .Values.postgres.image }}
+          command: ["sh", "-c", "until pg_isready -q -h postgres -U {{ .Values.database.user }}; do echo 'chờ postgres'; sleep 2; done; printf '%s\n' \"$INIT_SQL\" | psql -h postgres -U {{ .Values.database.user }} -d shop -v ON_ERROR_STOP=1 -f -"]
+          env:
+            - name: INIT_SQL
+              value: |
+                {{- include "shop.initSql" . | nindent 16 }}
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.secrets.existingSecret }}, key: postgres-password }
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+{{- end }}

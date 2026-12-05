@@ -1,0 +1,115 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $root := . }}
+{{- $ctx := dict "root" . "name" "network-policy" }}
+{{- $sel := dict "app.kubernetes.io/instance" .Release.Name }}
+# Mô hình "chặn hết rồi mở từng đường" (thay cho mạng edge/default của compose):
+#   Internet → Ingress → frontend → api-gateway → service nghiệp vụ
+#   pod có nhãn shop.local/uses-<x>=true → hạ tầng x (postgres, kafka, redis, smtp)
+# Chỉ áp cho chiều VÀO; chiều ra vẫn mở (pod cần DNS, và service gọi Slack/Telegram... khi bật cảnh báo).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-from-ingress
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: frontend }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressNamespace }} }
+      ports:
+        - { port: http }
+---
+# Gateway nhận request từ frontend (Nginx) và simulator (khách hàng ảo)
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gateway-from-frontend
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/component: gateway }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: frontend }
+        - podSelector:
+            matchLabels: { app.kubernetes.io/component: client }
+      ports:
+        - { port: http }
+---
+# Service nghiệp vụ (và trang điều khiển simulator) chỉ nhận request đã qua Gateway
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: services-from-gateway
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: In, values: [backend, client] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/component: gateway }
+      ports:
+        - { port: http }
+{{- range $infra := list (dict "name" "postgres" "port" "postgres") (dict "name" "kafka" "port" "kafka") (dict "name" "redis" "port" "redis") (dict "name" "mailpit" "label" "smtp" "port" "smtp") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $infra.name }}-from-clients
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ $infra.name }} }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { shop.local/uses-{{ $infra.label | default $infra.name }}: "true" }
+      ports:
+        - { port: {{ $infra.port }} }
+{{- end }}
+{{- if .Values.networkPolicy.metricsNamespace }}
+---
+# Prometheus scrape /actuator/prometheus của mọi service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: metrics-from-monitoring
+  labels:
+    {{- include "shop.labels" $ctx | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: In, values: [backend, client, gateway] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: {{ .Values.networkPolicy.metricsNamespace }} }
+      ports:
+        - { port: http }
+        - { port: management }
+{{- end }}
+{{- end }}

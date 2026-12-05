@@ -1,0 +1,20 @@
+# Lỗ hổng đã xem xét và chấp nhận tạm thời (Trivy đọc file này trong .github/workflows/images.yml).
+# Mỗi mục phải có lý do và ngày hết hạn: hết hạn thì CI lại báo lỗi, buộc xem lại.
+# Chỉ thêm vào đây khi KHÔNG có bản vá trong dòng phiên bản đang dùng và đã kiểm tra code không dùng tính năng bị lỗi.
+vulnerabilities:
+  # Spring Framework 6.2.x (Spring Boot 3.5) không còn bản vá miễn phí – sửa ở 7.0.9 = nâng lên Spring Boot 4.
+  - id: CVE-2026-47884
+    statement: >-
+      RCE qua XsltView. Không service nào render view (chỉ REST/JSON; không có XsltView, không controller nào trả view).
+      Gỡ khi nâng lên Spring Boot 4.
+    expired_at: 2027-03-31
+  - id: CVE-2026-47890
+    statement: >-
+      Hỏng luồng SSE khi dùng view fragment. SSE của dự án (SseEmitter, gateway) chỉ gửi JSON, không dùng view fragment.
+      Gỡ khi nâng lên Spring Boot 4.
+    expired_at: 2027-03-31
+  - id: CVE-2026-47892
+    statement: >-
+      Vượt qua header predicate của WebFlux functional endpoint chạy trên DispatcherServlet. Gateway là Spring Cloud
+      Gateway (reactive, không có DispatcherServlet, không khai báo RouterFunction). Gỡ khi nâng lên Spring Boot 4.
+    expired_at: 2027-03-31
