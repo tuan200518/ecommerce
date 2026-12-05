@@ -2,8 +2,9 @@ name: CI
 
 # Một pipeline cho cả CI lẫn CD:
 #   backend, frontend, helm, config ─────────────────────────────┐
-#   images (build 20 ảnh; push lên GHCR khi ở main) → scan (Trivy) ┴→ deploy (cập nhật tag trong deploy/gitops → Argo CD)
+#   changes → images (build 20 ảnh; push lên GHCR khi ở main) → scan (Trivy) ┴→ deploy (cập nhật tag trong deploy/gitops → Argo CD)
 # Pull request chỉ build thử ảnh (amd64, không push) và không bao giờ deploy.
+# Commit không đổi gì nằm trong ảnh (tài liệu, chart, hạ tầng...) thì bỏ qua images/scan/deploy – xem job "changes".
 
 on:
   push:
@@ -145,7 +146,40 @@ jobs:
           docker compose run --rm --no-deps backup restore "$name" order_db
           test "$(docker compose exec -T postgres psql -U shop -d order_db_restored -tAc 'SELECT v FROM t')" = 'dữ liệu'
 
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.diff.outputs.images }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Có thay đổi nằm trong ảnh container không?
+        id: diff
+        env:
+          BEFORE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Chỉ build lại ảnh (và cuộn lại cả 20 service) khi đổi thứ nằm TRONG ảnh. Đổi tài liệu, chart, cấu hình
+          # hạ tầng, workflow thì không: chart do Argo CD đọc thẳng từ git. Không xác định được commit trước
+          # (nhánh mới, force push) → coi như có thay đổi.
+          if [ -z "$BEFORE" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "Không có commit trước để so – build ảnh"
+            echo "images=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
+          echo "$files"
+          if grep -qE '^(services/|libs/|frontend/|docker/|pom\.xml$|docker-bake\.hcl$|\.dockerignore$|\.trivyignore\.yaml$)' <<<"$files"; then
+            echo "images=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Không đổi gì nằm trong ảnh – bỏ qua build ảnh, quét và deploy" >> "$GITHUB_STEP_SUMMARY"
+            echo "images=false" >> "$GITHUB_OUTPUT"
+          fi
+
   images:
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:

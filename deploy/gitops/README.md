@@ -42,7 +42,7 @@ Nếu cụm đang chạy bằng `deploy/local/k3d-up.sh`, script sẽ gỡ hồ 
 
 | Muốn | Làm |
 |---|---|
-| Triển khai code mới | Push lên `main`. CI tự build, quét, rồi commit tag. Khoảng 1 phút sau commit đó, Argo CD bắt đầu cuộn bản mới. |
+| Triển khai code mới | Push lên `main`. CI tự build, quét, rồi commit tag. Khoảng 1 phút sau commit đó, Argo CD bắt đầu cuộn bản mới. Commit chỉ đổi tài liệu, chart hay cấu hình hạ tầng thì CI không build lại ảnh (job `changes`); thay đổi chart vẫn được Argo CD áp vì nó đọc chart thẳng từ git. |
 | Rollback | `git revert <commit deploy(k3d): …>` rồi push. Argo CD đưa về tag cũ; ảnh cũ vẫn còn trên GHCR. |
 | Đổi cấu hình hoặc số bản sao | Sửa `envs/k3d/values.yaml` hoặc chart, rồi commit và push |
 | Ai đó sửa tay trên cụm (`kubectl scale`, `kubectl edit`) | `selfHeal` tự đưa về đúng như git (chưa đo riêng thời gian) |
