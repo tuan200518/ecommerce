@@ -13,7 +13,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers(disabledWithoutDocker = true)
 @SpringBootTest(properties = {
         "spring.datasource.hikari.maximum-pool-size=20",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "shop.flyway.clean-before-migrate=true", "spring.flyway.clean-disabled=false",
         "spring.kafka.listener.auto-startup=false",
         "shop.outbox.relay-enabled=false",
         "shop.kafka.create-topics=false"

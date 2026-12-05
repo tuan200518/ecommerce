@@ -216,7 +216,7 @@ Product Service ghi `ProductViewed` (xem chi tiết) và `SearchPerformed` (tìm
 
 ### Lưu ý triển khai
 
-- `ddl-auto=update` không sửa ràng buộc CHECK mà Hibernate 6 tạo cho cột enum → [`OrderSchemaPatches`](../services/order-service/src/main/java/com/shop/order/domain/OrderSchemaPatches.java) bỏ ràng buộc cũ để lưu được `UNDER_REVIEW` trên database cũ. Cột mới thêm vào bảng có sẵn đều cho phép NULL.
+- `ddl-auto=update` không sửa ràng buộc CHECK mà Hibernate 6 tạo cho cột enum → `OrderSchemaPatches` bỏ ràng buộc cũ để lưu được `UNDER_REVIEW` trên database cũ (từ khi chuyển sang Flyway, việc này nằm cuối `V1__baseline.sql`, xem §13). Cột mới thêm vào bảng có sẵn đều cho phép NULL.
 - `init.sql` chạy lại an toàn; service `db-init` trong docker-compose chạy nó mỗi lần `up` để volume cũ có thêm 4 database mới.
 - Các service mới đọc topic từ đầu (`auto-offset-reset: earliest`): Loyalty tự tích điểm cho đơn cũ, Review/Shipping dựng lại read-model; Fraud và thông báo bỏ qua sự kiện cũ.
 
@@ -256,7 +256,7 @@ Audit Service phát cảnh báo cho ADMIN khi có tài khoản bị tạm khóa,
 ### Lưu ý triển khai (2.1)
 
 - 15 service dùng chung một PostgreSQL: `max_connections=200`, pool mỗi service `DB_POOL_SIZE=5`. Thêm service mới cần kiểm tra lại ngân sách kết nối.
-- `point_transactions.type` có giá trị mới `REDEMPTION` → [`LoyaltySchemaPatches`](../services/loyalty-service/src/main/java/com/shop/loyalty/domain/LoyaltySchemaPatches.java) bỏ CHECK constraint cũ (cùng cách với `OrderSchemaPatches`). Cột mới (`users.failed_login_attempts`, `users.locked_until`, các cột khuyến mãi trên `orders`/`order_items`) đều cho phép NULL.
+- `point_transactions.type` có giá trị mới `REDEMPTION` → `LoyaltySchemaPatches` bỏ CHECK constraint cũ (cùng cách với `OrderSchemaPatches`; nay thuộc `V1__baseline.sql`, xem §13). Cột mới (`users.failed_login_attempts`, `users.locked_until`, các cột khuyến mãi trên `orders`/`order_items`) đều cho phép NULL.
 - Cột giá trị voucher tên `discount_value` (`VALUE` là từ khóa SQL của H2).
 
 ## 9. Cảnh báo qua email/chat & Hỗ trợ khách hàng (Ecommerce 2.2)
@@ -447,7 +447,6 @@ Khi nhận SIGTERM, Spring dừng các `SmartLifecycle` theo phase từ cao xu�
 ### Giới hạn còn lại
 
 - Mỗi topic có 3 partition: thêm bản sao chỉ tăng tốc tiêu thụ tới tối đa 3 consumer / group (bản sao thứ 2 với `concurrency=3` đã đủ 6 consumer – một nửa ngồi chờ, nhưng là dự phòng khi bản sao kia chết). Muốn xử lý song song hơn cần tăng `shop.kafka.partitions` (chỉ áp dụng cho topic mới tạo).
-- Schema vẫn do Hibernate `ddl-auto: update` quản lý; nhiều bản sao cùng khởi động trên phiên bản có thay đổi schema có thể tranh nhau – bước tiếp theo là Flyway.
 - Redis Pub/Sub giao "nhiều nhất một lần": bản sao đang khởi động lại lỡ tin, trình duyệt nối lại SSE và tải lại dữ liệu từ API.
 - `simulator-service` là công cụ tạo tải, luôn chạy **một** bản sao.
 - File `docker-compose.dev.yml` publish cổng 8080 của Gateway nên không `--scale api-gateway` được khi nạp file dev (Kubernetes không bị giới hạn này).
@@ -462,3 +461,55 @@ docker stop shop-platform-order-service-1   # nếu nó là leader: bản sao c�
 docker kill shop-platform-order-service-2   # chết đột ngột: tiếp quản khi khóa hết hạn (≤ 32 giây)
 docker compose up -d --scale order-service=1 ...   # thu nhỏ lại
 ```
+
+## 13. Quản lý schema bằng Flyway
+
+Trước đây Hibernate `ddl-auto: update` tự sửa schema khi khởi động. Cách đó không xóa hay đổi tên cột, không sửa CHECK của cột enum (phải vá bằng `OrderSchemaPatches` / `LoyaltySchemaPatches`), không để lại lịch sử, không review được SQL, và nhiều bản sao cùng khởi động sẽ cùng sửa schema một lúc. Giờ mỗi service có migration riêng:
+
+```
+services/<service>/src/main/resources/db/migration/
+  V1__baseline.sql        schema tại thời điểm chuyển sang Flyway
+  V2__<mo_ta>.sql         thay đổi tiếp theo...
+```
+
+- Flyway (dependency của `service-support`, nên service nào có DB cũng có) chạy migration khi khởi động, **trước** Hibernate. Hibernate chỉ còn `ddl-auto: validate`: entity không khớp bảng thì service không khởi động.
+- Lịch sử nằm trong bảng `flyway_schema_history` của từng DB (phiên bản, checksum, ai/lúc nào chạy).
+- **Nhiều bản sao**: Flyway giữ khóa advisory của PostgreSQL trong lúc migrate, các bản sao khác chờ rồi thấy migration đã xong. Có test `FlywayMigrationPostgresTest`: 4 "bản sao" migrate đồng thời, mỗi migration chạy đúng một lần.
+- Bảng của thư viện (`outbox_events`, `processed_events`, `shop_locks`) vẫn do `SupportSchemaInitializer` tạo (`IF NOT EXISTS`, dùng chung cho mọi service). Muốn đổi các bảng này thì viết câu lệnh chạy lặp lại được (vd. `ADD COLUMN IF NOT EXISTS`) ngay trong initializer.
+
+### V1 – chuyển một hệ thống đang chạy sang Flyway
+
+V1 của 15 service JPA được **sinh từ chính entity** (Hibernate xuất DDL dialect PostgreSQL qua `jakarta.persistence.schema-generation.scripts`), rồi chỉnh để chạy được trên DB đã có:
+
+| Vấn đề | Cách xử lý |
+|---|---|
+| DB đang chạy đã có bảng | `CREATE TABLE / INDEX ... IF NOT EXISTS`; khóa ngoại viết trong `CREATE TABLE` (bảng cha trước) vì PostgreSQL không có `ADD CONSTRAINT IF NOT EXISTS` |
+| Flyway từ chối DB có bảng mà không có lịch sử | `baseline-on-migrate` với **mốc 0** (`FlywayDefaultsEnvironmentPostProcessor`). Mốc mặc định là 1 thì V1 bị bỏ qua: DB mới (nơi `SupportSchemaInitializer` đã tạo bảng outbox) sẽ thiếu toàn bộ bảng nghiệp vụ – đã thử đổi về 1 thì test đỏ đúng lỗi này |
+| CHECK của cột enum | Bỏ khỏi V1 (thêm giá trị enum không cần migration, giá trị hợp lệ do enum Java kiểm soát); cuối V1 `DROP CONSTRAINT IF EXISTS` để DB cũ cùng dạng với DB mới. Thay cho hai lớp `*SchemaPatches` đã xóa |
+| `@Column(unique = true)` | DDL `create` viết `unique` trên cột (PostgreSQL đặt tên `users_email_key`), còn `update` đã đặt tên Hibernate `uk6dotk…`. V1 dùng đúng tên Hibernate để migration sau `drop constraint <tên>` được trên mọi DB |
+
+**Kiểm tra lệch (drift)** trước khi áp dụng: áp V1 lên DB trống trên PostgreSQL thật (2 lần, để chắc chạy lặp được), rồi so cột / kiểu / null / identity / index / ràng buộc với 15 DB đang chạy. Lần đầu lệch 24 điểm (đúng 6 ràng buộc unique khác tên, mỗi cái hiện ở 4 dòng); sau khi dùng tên Hibernate: **lệch 0** trên cả 15 service. analytics và recommendation vốn dùng `schema.sql` (`IF NOT EXISTS`) – file đó trở thành V1 của chúng.
+
+### Viết migration mới
+
+1. Tạo `V<số tiếp theo>__<mo_ta>.sql` trong service đó (hai dấu gạch dưới; sai tên thì service lỗi khi khởi động nhờ `validate-migration-naming`).
+2. Sửa entity cho khớp. Test của service chạy migration trên H2 rồi `validate` → migration và entity lệch nhau thì test đỏ (đã thử xóa một cột trong V1 của cart: `Schema-validation: missing column [updated_at]`). SQL phải chạy được trên cả PostgreSQL và H2 (`MODE=PostgreSQL`).
+3. **Không sửa file đã phát hành** – Flyway so checksum và từ chối khởi động. Sửa sai bằng một migration mới.
+4. Rolling update có lúc bản cũ và bản mới cùng chạy trên một schema, nên đổi schema theo kiểu **mở rộng – thu hẹp**:
+   - thêm cột: cho phép NULL hoặc có `DEFAULT` (bản cũ không ghi cột này);
+   - đổi tên / xóa cột: phiên bản N thêm cột mới và ghi cả hai, phiên bản N+1 đọc cột mới, phiên bản N+2 mới xóa cột cũ;
+   - index trên bảng lớn: `CREATE INDEX CONCURRENTLY` trong file riêng có dòng `-- flyway:executeInTransaction=false`.
+5. Flyway bản miễn phí không có "undo": lùi phiên bản bằng migration tiến (V5 hoàn tác V4) hoặc khôi phục từ backup (§11).
+
+Test thay `ddl-auto=create-drop` bằng `shop.flyway.clean-before-migrate=true` + `spring.flyway.clean-disabled=false`: xóa sạch schema rồi chạy lại migration mỗi khi một context khởi động. Phải bật cả hai; Flyway mặc định cấm `clean`, nên lỡ đặt thuộc tính thứ nhất ở môi trường thật thì service lỗi chứ không xóa dữ liệu.
+
+### Kết quả kiểm tra khi chuyển sang Flyway
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Toàn bộ test (`mvn verify`) – mọi service chạy migration trên H2 rồi `validate` | 191 test xanh (gồm 3 test PostgreSQL của Flyway), 0 bỏ qua |
+| `FlywayMigrationPostgresTest` (PostgreSQL thật, 4 bản sao migrate đồng thời: DB cũ có dữ liệu, DB mới chỉ có bảng outbox, DB trống) | 3/3 xanh; đổi mốc về 1 → đỏ (`relation "items" does not exist`) |
+| Nâng cấp 17 DB đang chạy (≈8.200 đơn) | Mỗi DB `0:BASELINE → 1:SQL`, không mất dòng nào, 0 CHECK enum còn lại, saga chạy tiếp (kể cả `UNDER_REVIEW`), outbox không tồn đọng |
+| order / support chạy 2 bản sao trên DB chưa có lịch sử | Bản sao đầu migrate, bản sao sau thấy `up to date` (lần này hai bản sao khởi động lệch nhau ~15 giây nên không tranh khóa thật – trường hợp tranh khóa do test PostgreSQL ở trên chứng minh) |
+| Cài mới hoàn toàn (project compose riêng, volume trống) | 17/17 service tạo schema bằng V1, `validate` trên PostgreSQL qua, seed chạy, đơn đi tới `CONFIRMED` |
+| Khởi động lại | `Schema "public" is up to date` – không chạy lại gì |

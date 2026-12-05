@@ -1,3 +1,7 @@
+-- V1: schema gốc của analytics-service (trước đây là schema.sql chạy mỗi lần khởi động), giờ do Flyway quản lý.
+-- Viết dạng IF NOT EXISTS nên chạy được trên DB đã có bảng. KHÔNG sửa file này sau khi đã phát hành:
+-- thay đổi schema viết thành V2__..., V3__... (xem docs/ARCHITECTURE.md §13).
+
 -- Bảng dữ liệu tổng hợp được tạo từ luồng sự kiện (Dashboard/Report không truy vấn bảng nghiệp vụ)
 CREATE TABLE IF NOT EXISTS sales_aggregates (
     window_size    VARCHAR(8)     NOT NULL,

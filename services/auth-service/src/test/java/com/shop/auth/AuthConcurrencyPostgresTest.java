@@ -41,7 +41,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(properties = {
         "spring.datasource.hikari.maximum-pool-size=5",
         "spring.datasource.hikari.connection-timeout=10000",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "shop.flyway.clean-before-migrate=true", "spring.flyway.clean-disabled=false",
         "spring.kafka.listener.auto-startup=false",
         "shop.outbox.relay-enabled=false",
         "shop.kafka.create-topics=false",

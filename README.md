@@ -90,6 +90,8 @@ Nâng cấp từ bản trước: chạy `scripts/init-env` (tự đổi mật kh
 
 **Chạy nhiều bản sao** (mọi service trừ simulator; bước chuẩn bị cho Kubernetes): `docker compose up -d --scale order-service=2 --scale notification-service=2`. Chỉ một bản sao gửi outbox / chạy job định kỳ (khóa trong DB), SSE được phát tới mọi bản sao qua Redis, Prometheus thấy từng bản sao. Theo dõi ở Grafana, hàng "Nhiều bản sao". Chi tiết: mục 12 [ARCHITECTURE](docs/ARCHITECTURE.md).
 
+**Schema DB do Flyway quản lý** (`services/<service>/src/main/resources/db/migration/V<n>__<mô_tả>.sql`; Hibernate chỉ kiểm tra entity khớp bảng). Nâng cấp từ bản dùng `ddl-auto: update`: chỉ cần `docker compose up -d --build` — DB đang có được đánh mốc phiên bản 0, V1 chạy dạng `IF NOT EXISTS` nên không đổi bảng nào, dữ liệu giữ nguyên. Đổi schema = thêm file `V<n+1>__...sql`, không sửa file đã phát hành. Chi tiết: mục 13 [ARCHITECTURE](docs/ARCHITECTURE.md).
+
 ## 2. Thử luồng đặt hàng xuyên dịch vụ
 
 1. Đăng nhập `customer@shop.local` → thêm sản phẩm vào giỏ → **Đặt hàng**.

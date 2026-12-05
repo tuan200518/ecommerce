@@ -1,3 +1,7 @@
+-- V1: schema gốc của recommendation-service (trước đây là schema.sql chạy mỗi lần khởi động), giờ do Flyway quản lý.
+-- Viết dạng IF NOT EXISTS nên chạy được trên DB đã có bảng. KHÔNG sửa file này sau khi đã phát hành:
+-- thay đổi schema viết thành V2__..., V3__... (xem docs/ARCHITECTURE.md §13).
+
 -- Recommendation Service: read-model + "mô hình" gợi ý học dần từ luồng sự kiện.
 -- SQL phải chạy được trên cả PostgreSQL và H2 (test).
 

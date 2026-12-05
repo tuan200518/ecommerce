@@ -63,7 +63,7 @@ import static org.awaitility.Awaitility.await;
         "spring.datasource.url=jdbc:h2:mem:orderdb;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "shop.flyway.clean-before-migrate=true", "spring.flyway.clean-disabled=false",
         "spring.kafka.bootstrap-servers=${spring.embedded.kafka.brokers}",
         "shop.kafka.partitions=1",
         "shop.outbox.poll-interval-ms=100",

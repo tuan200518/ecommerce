@@ -1,4 +1,5 @@
 org.springframework.boot.env.EnvironmentPostProcessor=\
 com.shop.support.correlation.CorrelationLoggingEnvironmentPostProcessor,\
 com.shop.support.metrics.MetricsEnvironmentPostProcessor,\
-com.shop.support.kafka.KafkaClientDefaultsEnvironmentPostProcessor
+com.shop.support.kafka.KafkaClientDefaultsEnvironmentPostProcessor,\
+com.shop.support.schema.FlywayDefaultsEnvironmentPostProcessor

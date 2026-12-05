@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
         "spring.datasource.url=jdbc:h2:mem:audit;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
         "spring.datasource.username=sa",
         "spring.datasource.password=",
-        "spring.jpa.hibernate.ddl-auto=create-drop",
+        "shop.flyway.clean-before-migrate=true", "spring.flyway.clean-disabled=false",
         "spring.kafka.listener.auto-startup=false",
         "shop.outbox.relay-enabled=false",
         "shop.kafka.create-topics=false",
