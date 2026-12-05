@@ -1,5 +1,6 @@
 package com.shop.support.outbox;
 
+import com.shop.support.cluster.ClusterLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -23,18 +24,33 @@ public class ProcessedEventCleaner {
 
     private final JdbcTemplate jdbc;
     private final Duration retention;
+    private final ClusterLock lock;
 
     public ProcessedEventCleaner(JdbcTemplate jdbc, Duration retention) {
+        this(jdbc, retention, null);
+    }
+
+    /** @param lock nhiều bản sao: chỉ một bản sao dọn mỗi chu kỳ (null = luôn dọn) */
+    public ProcessedEventCleaner(JdbcTemplate jdbc, Duration retention, ClusterLock lock) {
         if (retention.toDays() < MIN_DAYS) {
             throw new IllegalArgumentException("shop.outbox.processed-retention phải từ " + MIN_DAYS
                     + " ngày trở lên (dài hơn thời gian Kafka lưu message)");
         }
         this.jdbc = jdbc;
         this.retention = retention;
+        this.lock = lock;
     }
 
     @Scheduled(fixedDelay = 6 * 3_600_000L, initialDelay = 120_000)
     public void scheduled() {
+        if (lock == null) {
+            cleanAndLog();
+        } else {
+            lock.runIfFree("processed-events-cleanup", Duration.ofMinutes(30), Duration.ofHours(5), this::cleanAndLog);
+        }
+    }
+
+    private void cleanAndLog() {
         int removed = clean();
         if (removed > 0) {
             log.info("Đã dọn {} dấu sự kiện đã xử lý cũ hơn {} ngày", removed, retention.toDays());

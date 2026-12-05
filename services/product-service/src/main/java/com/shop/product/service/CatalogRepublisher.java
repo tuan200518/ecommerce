@@ -6,9 +6,11 @@ import com.shop.common.event.payload.ProductEvents.ProductChanged;
 import com.shop.product.domain.Category;
 import com.shop.product.domain.Product;
 import com.shop.product.domain.ProductRepository;
+import com.shop.support.cluster.ClusterLock;
 import com.shop.support.outbox.OutboxService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
@@ -19,6 +21,8 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
+
 /**
  * Phát lại trạng thái hiện tại của toàn bộ danh mục lên product-events (ProductUpdated / ProductDiscontinued)
  * khi khởi động và định kỳ.
@@ -26,6 +30,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Kafka chỉ giữ message trong thời hạn retention (mặc định 7 ngày) nên sự kiện ProductCreated lúc seed dữ liệu
  * sẽ mất; service mới triển khai sau đó (vd. recommendation-service) đọc từ đầu topic sẽ không thấy sản phẩm nào.
  * Mọi consumer của product-events áp dụng sự kiện như upsert trạng thái mới nhất nên phát lại là vô hại.
+ * <p>
+ * Nhiều bản sao: phát lại định kỳ chỉ một bản sao mỗi chu kỳ; lúc khởi động thì các bản sao lên cùng lúc
+ * (rolling update, scale) chỉ một bản sao phát – hai khóa riêng để một lần phát định kỳ không chặn phát lúc triển khai.
  */
 @Component
 @ConditionalOnProperty(prefix = "shop.catalog-republish", name = "enabled", havingValue = "true", matchIfMissing = true)
@@ -37,22 +44,30 @@ public class CatalogRepublisher {
     private final ProductRepository products;
     private final OutboxService outbox;
     private final TransactionTemplate tx;
+    private final ClusterLock lock;
+    private final Duration interval;
 
-    public CatalogRepublisher(ProductRepository products, OutboxService outbox, TransactionTemplate tx) {
+    public CatalogRepublisher(ProductRepository products, OutboxService outbox, TransactionTemplate tx,
+                              ClusterLock lock,
+                              @Value("${shop.catalog-republish.interval:PT24H}") Duration interval) {
         this.products = products;
         this.outbox = outbox;
         this.tx = tx;
+        this.lock = lock;
+        this.interval = interval;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     public void onStartup() {
-        republish();
+        lock.runIfFree("catalog-republish-startup", Duration.ofMinutes(30), Duration.ofMinutes(5), this::republish);
     }
 
     @Scheduled(fixedDelayString = "${shop.catalog-republish.interval:PT24H}",
             initialDelayString = "${shop.catalog-republish.interval:PT24H}")
     public void periodically() {
-        republish();
+        // Giữ khóa 90% chu kỳ: các bản sao khởi động lệch giờ nhau không phát lại nhiều lần mỗi chu kỳ
+        lock.runIfFree("catalog-republish", Duration.ofMinutes(30), interval.multipliedBy(9).dividedBy(10),
+                this::republish);
     }
 
     /** @return số sản phẩm đã phát lại */

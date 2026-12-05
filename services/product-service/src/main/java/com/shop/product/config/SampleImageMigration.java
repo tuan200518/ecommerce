@@ -3,6 +3,7 @@ package com.shop.product.config;
 import com.shop.product.domain.Product;
 import com.shop.product.domain.ProductRepository;
 import com.shop.product.service.ProductService;
+import com.shop.support.cluster.ClusterLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -14,6 +15,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -36,8 +38,11 @@ public class SampleImageMigration implements ApplicationRunner {
     private final ProductRepository products;
     private final TransactionTemplate tx;
     private final ObjectProvider<CacheManager> caches;
+    private final ClusterLock lock;
 
-    public SampleImageMigration(ProductRepository products, TransactionTemplate tx, ObjectProvider<CacheManager> caches) {
+    public SampleImageMigration(ProductRepository products, TransactionTemplate tx, ObjectProvider<CacheManager> caches,
+                                ClusterLock lock) {
+        this.lock = lock;
         this.products = products;
         this.tx = tx;
         this.caches = caches;
@@ -45,6 +50,11 @@ public class SampleImageMigration implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        // Nhiều bản sao khởi động cùng lúc: lần lượt từng bản sao; bản sao sau thấy dữ liệu đã có nên không tạo trùng
+        lock.runExclusively("product-sample-images", Duration.ofMinutes(5), this::seed);
+    }
+
+    void seed() {
         Integer changed = tx.execute(status -> {
             int n = 0;
             for (Product p : products.findAll()) {

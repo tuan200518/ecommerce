@@ -14,48 +14,94 @@ alerting:
         - targets: ["alertmanager:9093"]
 
 scrape_configs:
+  # Mỗi service có thể chạy NHIỀU bản sao (docker compose up --scale order-service=2): DNS của Docker trả về IP của
+  # mọi bản sao dưới cùng tên service → dns_sd_configs scrape từng bản sao (nhãn instance = IP:cổng của bản sao).
+  # (static_configs chỉ phân giải tên một lần cho mỗi lần scrape → chỉ thấy một bản sao ngẫu nhiên.)
+  # Kubernetes: thay bằng ServiceMonitor / kubernetes_sd_configs, giữ nguyên nhãn "service".
   - job_name: shop-services
     metrics_path: /actuator/prometheus
-    static_configs:
+    dns_sd_configs:
       # API Gateway: actuator ở cổng quản trị riêng 9080 (cổng 8080 công khai không lộ /actuator)
-      - targets: ["api-gateway:9080"]
-        labels: { service: api-gateway }
-      - targets: ["auth-service:8081"]
-        labels: { service: auth-service }
-      - targets: ["user-service:8082"]
-        labels: { service: user-service }
-      - targets: ["product-service:8083"]
-        labels: { service: product-service }
-      - targets: ["cart-service:8084"]
-        labels: { service: cart-service }
-      - targets: ["order-service:8085"]
-        labels: { service: order-service }
-      - targets: ["inventory-service:8086"]
-        labels: { service: inventory-service }
-      - targets: ["payment-service:8087"]
-        labels: { service: payment-service }
-      - targets: ["notification-service:8088"]
-        labels: { service: notification-service }
-      - targets: ["analytics-service:8089"]
-        labels: { service: analytics-service }
-      - targets: ["simulator-service:8091"]
-        labels: { service: simulator-service }
-      - targets: ["fraud-service:8092"]
-        labels: { service: fraud-service }
-      - targets: ["loyalty-service:8093"]
-        labels: { service: loyalty-service }
-      - targets: ["shipping-service:8094"]
-        labels: { service: shipping-service }
-      - targets: ["review-service:8095"]
-        labels: { service: review-service }
-      - targets: ["promotion-service:8096"]
-        labels: { service: promotion-service }
-      - targets: ["audit-service:8097"]
-        labels: { service: audit-service }
-      - targets: ["support-service:8098"]
-        labels: { service: support-service }
-      - targets: ["recommendation-service:8099"]
-        labels: { service: recommendation-service }
+      - names: ["api-gateway"]
+        type: A
+        port: 9080
+        refresh_interval: 15s
+      - names: ["auth-service"]
+        type: A
+        port: 8081
+        refresh_interval: 15s
+      - names: ["user-service"]
+        type: A
+        port: 8082
+        refresh_interval: 15s
+      - names: ["product-service"]
+        type: A
+        port: 8083
+        refresh_interval: 15s
+      - names: ["cart-service"]
+        type: A
+        port: 8084
+        refresh_interval: 15s
+      - names: ["order-service"]
+        type: A
+        port: 8085
+        refresh_interval: 15s
+      - names: ["inventory-service"]
+        type: A
+        port: 8086
+        refresh_interval: 15s
+      - names: ["payment-service"]
+        type: A
+        port: 8087
+        refresh_interval: 15s
+      - names: ["notification-service"]
+        type: A
+        port: 8088
+        refresh_interval: 15s
+      - names: ["analytics-service"]
+        type: A
+        port: 8089
+        refresh_interval: 15s
+      - names: ["simulator-service"]
+        type: A
+        port: 8091
+        refresh_interval: 15s
+      - names: ["fraud-service"]
+        type: A
+        port: 8092
+        refresh_interval: 15s
+      - names: ["loyalty-service"]
+        type: A
+        port: 8093
+        refresh_interval: 15s
+      - names: ["shipping-service"]
+        type: A
+        port: 8094
+        refresh_interval: 15s
+      - names: ["review-service"]
+        type: A
+        port: 8095
+        refresh_interval: 15s
+      - names: ["promotion-service"]
+        type: A
+        port: 8096
+        refresh_interval: 15s
+      - names: ["audit-service"]
+        type: A
+        port: 8097
+        refresh_interval: 15s
+      - names: ["support-service"]
+        type: A
+        port: 8098
+        refresh_interval: 15s
+      - names: ["recommendation-service"]
+        type: A
+        port: 8099
+        refresh_interval: 15s
+    relabel_configs:
+      # Nhãn service = tên DNS đã hỏi (vd. order-service), dùng trong luật cảnh báo và Grafana
+      - source_labels: [__meta_dns_name]
+        target_label: service
 
   # Container sao lưu CSDL (infra/backup/backup.sh)
   - job_name: shop-backup

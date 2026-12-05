@@ -3,6 +3,8 @@ package com.shop.support.outbox;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.support.ShopProperties;
 import com.shop.support.audit.AuditTrail;
+import com.shop.support.cluster.ClusterInstance;
+import com.shop.support.cluster.ClusterLock;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
@@ -16,9 +18,12 @@ import org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
+
+import java.time.Clock;
 
 @AutoConfiguration(after = {JdbcTemplateAutoConfiguration.class, KafkaAutoConfiguration.class})
 @ConditionalOnBean(JdbcTemplate.class)
@@ -40,6 +45,13 @@ public class OutboxAutoConfiguration {
     @Bean
     public IdempotencyGuard idempotencyGuard(JdbcTemplate jdbc, SupportSchemaInitializer schema) {
         return new IdempotencyGuard(jdbc);
+    }
+
+    /** Khóa giữa các bản sao của service (bảng shop_locks trong DB của chính service). */
+    @Bean
+    public ClusterLock clusterLock(JdbcTemplate jdbc, ObjectProvider<ClusterInstance> instance,
+                                   SupportSchemaInitializer schema) {
+        return new ClusterLock(jdbc, instance.getIfAvailable(ClusterInstance::detect).getId());
     }
 
     @Bean
@@ -75,14 +87,22 @@ public class OutboxAutoConfiguration {
 
         @Bean
         public OutboxRelay outboxRelay(JdbcTemplate jdbc, KafkaTemplate<String, String> kafka,
-                                       ShopProperties props, SupportSchemaInitializer schema) {
-            return new OutboxRelay(jdbc, kafka, props.getOutbox().getBatchSize());
+                                       ShopProperties props, ClusterLock lock) {
+            return new OutboxRelay(jdbc, kafka, props.getOutbox().getBatchSize(), lock, Clock.systemUTC());
         }
 
         @Bean
-        public ProcessedEventCleaner processedEventCleaner(JdbcTemplate jdbc, ShopProperties props,
-                                                           SupportSchemaInitializer schema) {
-            return new ProcessedEventCleaner(jdbc, props.getOutbox().getProcessedRetention());
+        public ProcessedEventCleaner processedEventCleaner(JdbcTemplate jdbc, ShopProperties props, ClusterLock lock) {
+            return new ProcessedEventCleaner(jdbc, props.getOutbox().getProcessedRetention(), lock);
+        }
+
+        /** shop_outbox_relay_leader = 1 ở đúng một bản sao của mỗi service (Grafana: ai đang gửi outbox). */
+        @Bean
+        @ConditionalOnClass(MeterRegistry.class)
+        public MeterBinder outboxRelayLeaderGauge(OutboxRelay relay) {
+            return registry -> Gauge.builder("shop.outbox.relay.leader", relay, r -> r.isLeader() ? 1 : 0)
+                    .description("1 nếu bản sao này đang gửi outbox lên Kafka")
+                    .register(registry);
         }
     }
 }

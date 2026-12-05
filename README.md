@@ -88,6 +88,8 @@ Dừng hệ thống: `docker compose down` (thêm `-v` để xóa dữ liệu).
 
 Nâng cấp từ bản trước: chạy `scripts/init-env` (tự đổi mật khẩu trong volume PostgreSQL / Grafana đã có) rồi `docker compose up -d --build` — không phải xóa volume; mọi người dùng phải đăng nhập lại. Service `db-init` tạo thêm `fraud_db`, `loyalty_db`, `shipping_db`, `review_db`; Hibernate thêm các cột mới (cho phép NULL); các service mới đọc lại lịch sử topic để dựng read-model (Loyalty tự tích điểm cho đơn cũ, không gửi thông báo cho sự kiện cũ).
 
+**Chạy nhiều bản sao** (mọi service trừ simulator; bước chuẩn bị cho Kubernetes): `docker compose up -d --scale order-service=2 --scale notification-service=2`. Chỉ một bản sao gửi outbox / chạy job định kỳ (khóa trong DB), SSE được phát tới mọi bản sao qua Redis, Prometheus thấy từng bản sao. Theo dõi ở Grafana, hàng "Nhiều bản sao". Chi tiết: mục 12 [ARCHITECTURE](docs/ARCHITECTURE.md).
+
 ## 2. Thử luồng đặt hàng xuyên dịch vụ
 
 1. Đăng nhập `customer@shop.local` → thêm sản phẩm vào giỏ → **Đặt hàng**.

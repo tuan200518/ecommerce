@@ -21,11 +21,23 @@ spring:
       concurrency: 3
     producer:
       acks: all
+  # Chỉ dùng cho Redis Pub/Sub giữa các bản sao (đẩy SSE). Redis lỗi → vẫn đẩy cho client của bản sao hiện tại.
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+      repositories:
+        enabled: false
   mvc:
     async:
       request-timeout: -1   # SSE chat
 
 shop:
+  # local = một bản sao; redis = nhiều bản sao (docker-compose / Kubernetes đặt SHOP_CLUSTER_BROADCAST=redis)
+  cluster:
+    broadcast: ${SHOP_CLUSTER_BROADCAST:local}
   support:
     # Thời hạn phản hồi đầu tiên theo mức ưu tiên (SLA)
     sla-urgent: PT15M
@@ -37,6 +49,10 @@ shop:
     max-event-age: PT10M
 
 management:
+  health:
+    # Redis chỉ phục vụ realtime giữa các bản sao – Redis lỗi không làm service "DOWN" (readiness probe vẫn đạt)
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:

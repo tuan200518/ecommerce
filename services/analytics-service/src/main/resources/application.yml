@@ -26,7 +26,8 @@ spring:
         num.stream.threads: 2
         default.key.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
         default.value.serde: org.apache.kafka.common.serialization.Serdes$StringSerde
-      state-dir: ${STREAMS_STATE_DIR:/tmp/kafka-streams}
+      # Mỗi bản sao một thư mục con theo hostname: Kafka Streams không cho hai tiến trình dùng chung thư mục trạng thái
+      state-dir: ${STREAMS_STATE_DIR:/tmp/kafka-streams}/${HOSTNAME:local}
   mvc:
     async:
       request-timeout: -1

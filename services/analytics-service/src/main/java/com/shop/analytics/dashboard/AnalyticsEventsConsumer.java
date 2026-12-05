@@ -26,6 +26,12 @@ import java.util.Map;
  * {@link DashboardSnapshotStore}); partition chưa có snapshot thì tua về đầu topic để dựng lại đầy đủ.
  * Việc áp dụng là idempotent (giá trị chỉ số là "mới nhất", cảnh báo khử trùng theo id, ghi DB là upsert)
  * nên đọc lại phần chồng lấn không gây sai lệch.
+ * <p>
+ * <b>Nhiều bản sao:</b> Dashboard nằm trong bộ nhớ của từng bản sao, nên MỖI bản sao phải đọc TẤT CẢ partition
+ * (nếu dùng chung consumer group, mỗi bản sao chỉ được chia một phần partition → Dashboard thiếu số liệu).
+ * Vì vậy group id có hậu tố là định danh bản sao, và consumer KHÔNG commit offset (ack thủ công, không bao giờ ack):
+ * vị trí đọc đã nằm trong snapshot, còn group không có offset thì bị Kafka xóa khi bản sao dừng – không để lại
+ * group "mồ côi" có lag tăng mãi làm cảnh báo KafkaConsumerLag.
  */
 @Component
 public class AnalyticsEventsConsumer extends AbstractConsumerSeekAware {
@@ -72,7 +78,9 @@ public class AnalyticsEventsConsumer extends AbstractConsumerSeekAware {
                 assignments.size() - fromStart.size(), resume, fromStart.size(), Topics.ANALYTICS_EVENTS);
     }
 
-    @KafkaListener(id = "analytics-dashboard", topics = Topics.ANALYTICS_EVENTS, concurrency = "1")
+    @KafkaListener(id = "analytics-dashboard", groupId = "analytics-dashboard.#{@clusterInstance.id}",
+            topics = Topics.ANALYTICS_EVENTS, concurrency = "1",
+            containerPostProcessor = DashboardListenerConfig.NO_COMMIT)
     public void onAnalyticsEvent(ConsumerRecord<String, String> record) {
         apply(reader.read(record.value()));
         state.markApplied(record.partition(), record.offset());

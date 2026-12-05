@@ -1,7 +1,7 @@
 {
   "uid": "shop-overview",
   "title": "Shop Platform – Tổng quan hệ thống",
-  "description": "Sức khỏe 17 service: lưu lượng, lỗi, độ trễ, Kafka/outbox, tài nguyên JVM/CSDL, bảo mật và khuyến mãi",
+  "description": "Sức khỏe 19 service (kể cả khi chạy nhiều bản sao): lưu lượng, lỗi, độ trễ, Kafka/outbox, tài nguyên JVM/CSDL, bảo mật và khuyến mãi",
   "tags": ["shop", "microservices"],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -35,12 +35,12 @@
       "gridPos": { "h": 1, "w": 24, "x": 0, "y": 0 }
     },
     {
-      "id": 2, "type": "stat", "title": "Service đang chạy",
+      "id": 2, "type": "stat", "title": "Service đang chạy (≥ 1 bản sao)",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 0, "y": 1 },
-      "targets": [{ "refId": "A", "expr": "sum(up{job=\"shop-services\"})", "legendFormat": "up" }],
+      "targets": [{ "refId": "A", "expr": "count(count by (service) (up{job=\"shop-services\"} == 1))", "legendFormat": "service" }],
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none", "textMode": "value" },
-      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 17 }] } }, "overrides": [] }
+      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 19 }] } }, "overrides": [] }
     },
     {
       "id": 3, "type": "stat", "title": "Request / giây",
@@ -62,7 +62,7 @@
       "id": 5, "type": "stat", "title": "Outbox chờ gửi",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 4, "w": 4, "x": 12, "y": 1 },
-      "targets": [{ "refId": "A", "expr": "sum(shop_outbox_pending)" }],
+      "targets": [{ "refId": "A", "expr": "sum(max by (application) (shop_outbox_pending))" }],
       "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "area" },
       "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 50 }, { "color": "red", "value": 200 }] } }, "overrides": [] }
     },
@@ -134,7 +134,7 @@
       "id": 22, "type": "timeseries", "title": "Sự kiện outbox chưa gửi",
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 23 },
-      "targets": [{ "refId": "A", "expr": "shop_outbox_pending{application=~\"$application\"}", "legendFormat": "{{application}}" }],
+      "targets": [{ "refId": "A", "expr": "max by (application) (shop_outbox_pending{application=~\"$application\"})", "legendFormat": "{{application}}" }],
       "fieldConfig": { "defaults": { "unit": "none", "custom": { "fillOpacity": 10, "lineWidth": 1 } }, "overrides": [] },
       "options": { "legend": { "displayMode": "table", "placement": "right", "calcs": ["lastNotNull", "max"] }, "tooltip": { "mode": "multi", "sort": "desc" } }
     },
@@ -182,6 +182,27 @@
       ],
       "fieldConfig": { "defaults": { "unit": "none", "custom": { "fillOpacity": 10, "lineWidth": 1, "stacking": { "mode": "normal" } } }, "overrides": [] },
       "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    { "id": 50, "type": "row", "title": "Nhiều bản sao (scale ngang)", "collapsed": false, "gridPos": { "h": 1, "w": 24, "x": 0, "y": 49 } },
+    {
+      "id": 51, "type": "bargauge", "title": "Số bản sao đang chạy theo service",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 50 },
+      "targets": [{ "refId": "A", "expr": "sort_desc(count by (service) (up{job=\"shop-services\"} == 1))", "legendFormat": "{{service}}", "instant": true }],
+      "fieldConfig": { "defaults": { "unit": "none", "min": 0, "decimals": 0, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }] } }, "overrides": [] },
+      "options": { "orientation": "horizontal", "displayMode": "basic", "showUnfilled": true, "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 52, "type": "table", "title": "Bản sao đang gửi outbox (leader)",
+      "description": "Mỗi service chỉ một bản sao giữ khóa outbox-relay và gửi sự kiện lên Kafka. Leader tắt / chết → bản sao khác tiếp quản.",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 50 },
+      "targets": [{ "refId": "A", "expr": "shop_outbox_relay_leader == 1", "format": "table", "instant": true }],
+      "transformations": [{ "id": "organize", "options": {
+        "excludeByName": { "Time": true, "Value": true, "__name__": true, "job": true, "service": true },
+        "renameByName": { "application": "Service", "instance": "Bản sao leader (IP:cổng)" } } }],
+      "fieldConfig": { "defaults": {}, "overrides": [] },
+      "options": { "showHeader": true }
     }
   ]
 }

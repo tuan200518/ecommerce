@@ -19,6 +19,15 @@ spring:
       auto-offset-reset: earliest
     listener:
       concurrency: 3
+  # Chỉ dùng cho Redis Pub/Sub giữa các bản sao (đẩy SSE). Redis lỗi → vẫn đẩy cho client của bản sao hiện tại.
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      timeout: 2s
+      repositories:
+        enabled: false
   mvc:
     async:
       request-timeout: -1
@@ -36,6 +45,9 @@ spring:
 
 # Chuyển tiếp cảnh báo của Alertmanager (POST /internal/alerts). Kênh nào có cấu hình thì được bật.
 shop:
+  # local = một bản sao; redis = nhiều bản sao (docker-compose / Kubernetes đặt SHOP_CLUSTER_BROADCAST=redis)
+  cluster:
+    broadcast: ${SHOP_CLUSTER_BROADCAST:local}
   alerting:
     webhook-token: ${ALERT_WEBHOOK_TOKEN:change-me-alert-webhook-token}
     slack-webhook-url: ${ALERT_SLACK_WEBHOOK_URL:}
@@ -47,6 +59,10 @@ shop:
     dashboard-url: ${ALERT_DASHBOARD_URL:http://localhost:3001}
 
 management:
+  health:
+    # Redis chỉ phục vụ realtime giữa các bản sao – Redis lỗi không làm service "DOWN" (readiness probe vẫn đạt)
+    redis:
+      enabled: false
   endpoints:
     web:
       exposure:

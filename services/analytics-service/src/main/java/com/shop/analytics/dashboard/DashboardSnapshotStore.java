@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shop.analytics.dashboard.DashboardState.Persisted;
 import com.shop.common.event.Topics;
+import com.shop.support.cluster.ClusterLock;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.apache.kafka.clients.admin.Admin;
@@ -18,6 +19,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -31,6 +33,9 @@ import java.util.concurrent.TimeUnit;
  * <p>
  * Consumer áp dụng message TRƯỚC rồi mới ghi nhận offset: snapshot chụp giữa hai bước chỉ làm một message được đọc lại
  * (áp dụng idempotent), không bao giờ bỏ sót. Topic bị tạo lại (id khác) → snapshot bị bỏ, dựng lại từ đầu.
+ * <p>
+ * Nhiều bản sao: mọi bản sao có cùng trạng thái (mỗi bản sao đọc đủ topic) và snapshot của bản sao nào cũng tự nhất
+ * quán (trạng thái + offset chụp cùng lúc) → định kỳ chỉ một bản sao ghi (khóa {@code dashboard-snapshot}).
  */
 @Component
 public class DashboardSnapshotStore {
@@ -43,10 +48,12 @@ public class DashboardSnapshotStore {
     private final DashboardState state;
     private final KafkaAdmin kafkaAdmin;
     private final boolean enabled;
+    private final ClusterLock lock;
     private volatile long savedVersion = -1;
 
     public DashboardSnapshotStore(JdbcTemplate jdbc, ObjectMapper mapper, DashboardState state, KafkaAdmin kafkaAdmin,
-                                  @Value("${shop.analytics.snapshot.enabled:true}") boolean enabled) {
+                                  @Value("${shop.analytics.snapshot.enabled:true}") boolean enabled, ClusterLock lock) {
+        this.lock = lock;
         this.jdbc = jdbc;
         this.mapper = mapper.copy().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
         this.state = state;
@@ -88,6 +95,18 @@ public class DashboardSnapshotStore {
         if (!enabled) {
             return;
         }
+        lock.runIfFree("dashboard-snapshot", Duration.ofMinutes(1), Duration.ofSeconds(12), this::saveNow);
+    }
+
+    /** Tắt bình thường: luôn ghi (không cần khóa – ghi đè bằng một snapshot nhất quán khác là vô hại). */
+    @PreDestroy
+    public void saveOnShutdown() {
+        if (enabled) {
+            saveNow();
+        }
+    }
+
+    void saveNow() {
         long version = state.version();
         if (version == savedVersion || state.isEmpty()) {
             return;
@@ -106,11 +125,6 @@ public class DashboardSnapshotStore {
         } catch (Exception e) {
             log.warn("Không lưu được snapshot Dashboard: {}", e.getMessage());
         }
-    }
-
-    @PreDestroy
-    public void saveOnShutdown() {
-        save();
     }
 
     /** Id (UUID) của topic analytics-events hiện tại; null nếu không hỏi được broker. */

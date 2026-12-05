@@ -402,3 +402,63 @@ Container `backup` ([`backup.sh`](../infra/backup/backup.sh)) mỗi 24 giờ `pg
 - `ProcessedEventCleaner` (service-support) xóa dấu "đã xử lý" quá 30 ngày; từ chối cấu hình dưới 15 ngày vì phải dài hơn thời gian Kafka giữ message.
 - GitHub Actions ([`ci.yml`](../.github/workflows/ci.yml)): toàn bộ test kèm PostgreSQL thật, **báo đỏ nếu có test bị bỏ qua**, typecheck + build frontend, kiểm tra cấu hình, cổng mở, sao lưu → khôi phục.
 
+
+## 12. Chạy nhiều bản sao (scale ngang – bước chuẩn bị cho Kubernetes)
+
+Trước đây mỗi service ngầm giả định "chỉ có một instance". Chạy 2 bản sao (`docker compose up --scale`, hay `replicas: 2` trên Kubernetes) sẽ gây lỗi ở các chỗ sau; bảng ghi cách đã xử lý:
+
+| Thành phần | Vấn đề khi ≥ 2 bản sao | Cách xử lý |
+|---|---|---|
+| `OutboxRelay` (mọi service) | Mọi bản sao cùng quét bảng outbox → gửi trùng, và gửi xen kẽ có thể **đảo thứ tự** sự kiện của cùng một đơn | **Bầu leader** bằng khóa `outbox-relay` (`ClusterLock`): chỉ leader gửi, gia hạn khóa trong lúc quét; tắt bình thường → nhả khóa ngay đầu quá trình tắt, bản sao khác tiếp quản sau ~1,5–2,5 giây; chết đột ngột → sau 15–32 giây (khi khóa hết hạn). Metric `shop_outbox_relay_leader`, cảnh báo `OutboxRelayNoLeader` / `OutboxRelayMultipleLeaders` |
+| Job định kỳ: hủy đơn quá hạn, SLA hỗ trợ + tự đóng, phát lại danh mục, seed khuyến mãi, dọn gợi ý / phiên / outbox / processed_events, snapshot Dashboard | Chạy N lần mỗi chu kỳ (báo SLA trùng, phát lại danh mục N lần...) | `ClusterLock.runIfFree(tên, maxRun, minHold, task)`: một bản sao chạy mỗi chu kỳ, giữ khóa thêm `minHold` để bản sao có lịch lệch vài giây không chạy lại |
+| Seed lúc khởi động (`DataSeeder`, `AccountSeeder`, `SampleImageMigration`) | Hai bản sao cùng thấy DB trống → tạo trùng / lỗi unique làm hỏng khởi động | `ClusterLock.runExclusively`: lần lượt từng bản sao; bản sao sau thấy dữ liệu đã có |
+| SSE thông báo (`SseHub`) và chat hỗ trợ (`SupportHub`) | Người dùng nối SSE vào bản sao A, sự kiện được xử lý ở bản sao B → không nhận được | `ClusterBroadcast` qua **Redis Pub/Sub** (`shop.cluster.broadcast=redis`): mỗi lần đẩy được phát tới mọi bản sao, bản sao giữ kết nối thì gửi xuống. Gửi và giao tin đều trên một luồng riêng nên tin từ cùng một bản sao giữ đúng thứ tự (mặc định Spring giao mỗi tin trên một luồng mới → tin chat đảo thứ tự). Redis lỗi → vẫn đẩy cho client của bản sao hiện tại, đăng ký lại kênh mỗi 5 giây |
+| Dashboard (`AnalyticsEventsConsumer`) | Chung consumer group → mỗi bản sao chỉ được chia một phần partition → Dashboard **thiếu số liệu** | Group riêng cho từng bản sao (`analytics-dashboard.<instance>`), **không commit offset** (vị trí đã nằm trong snapshot) → không để lại group mồ côi có lag |
+| Thư mục trạng thái Kafka Streams | Hai bản sao dùng chung volume → Kafka Streams khóa thư mục, bản sao thứ hai lỗi | Thư mục con theo hostname; thư mục của container đã bị thay thế được dọn sau 2 ngày (`StreamsStateDirs`) |
+| `SupportSchemaInitializer` | Nhiều bản sao cùng `CREATE TABLE IF NOT EXISTS` trên DB trống → PostgreSQL có thể báo trùng | Thử lại một lần |
+| Prometheus | `static_configs` phân giải tên một lần mỗi lần scrape → chỉ thấy một bản sao ngẫu nhiên | `dns_sd_configs` (scrape từng bản sao); `ServiceDown` so với danh sách service mong đợi (service chết hết bản sao thì biến mất khỏi DNS, `up == 0` không bao giờ xuất hiện); thêm `ServiceInstanceDown` cho từng bản sao |
+| Nginx → Gateway | `proxy_pass http://api-gateway:8080` phân giải một lần lúc khởi động → chỉ một bản sao Gateway | `resolver` + biến: phân giải lại mỗi 10 giây, chia đều các IP. `NGINX_RESOLVER` / `GATEWAY_UPSTREAM` là biến môi trường (Kubernetes đặt khác Docker) |
+
+Không cần sửa: Gateway (rate limit và phiên thu hồi đã ở Redis), Kafka consumer (consumer group tự chia partition), Kafka Streams (cùng `application.id` tự chia task), cache gợi ý (mỗi bản sao tự làm mới theo TTL), cache sản phẩm (Redis). Các xử lý vốn đã idempotent (`IdempotencyGuard`, `@Version`) vẫn là lưới an toàn cuối cùng.
+
+### ClusterLock
+
+Bảng `shop_locks(name, locked_by, locked_at, locked_until)` trong DB của chính service (thời điểm dạng epoch millis, không phụ thuộc múi giờ). Lấy khóa là **một câu UPDATE có điều kiện** (`locked_until <= now OR locked_by = tôi`), chưa có dòng thì `INSERT ... ON CONFLICT DO NOTHING` → hai bản sao tranh nhau thì chỉ một câu thành công (đã kiểm tra trên PostgreSQL thật với 8 luồng tranh khóa, `ClusterLockPostgresTest`). Khóa luôn có hạn nên bản sao chết không làm kẹt vĩnh viễn. Định danh bản sao = hostname (id container / tên pod) + pid. Cùng ý tưởng với thư viện ShedLock, viết gọn để SQL chạy trên cả PostgreSQL và H2.
+
+### Tắt bình thường (rolling update)
+
+Khi nhận SIGTERM, Spring dừng các `SmartLifecycle` theo phase từ cao xuống thấp rồi mới hủy bean. `OutboxRelay` có phase cao nhất nên **nhả khóa đầu tiên** (chờ bản ghi đang gửi xong, sau đó không lấy lại khóa nữa), trước khi dừng ~20 Kafka consumer (vài giây) và web server. Phiên bản đầu nhả khóa trong `destroy()` – đo thực tế Docker Desktop SIGKILL sau 3,6 giây, JVM chưa tới bước hủy bean, bản sao còn lại phải chờ khóa hết hạn (~28 giây). Compose đặt `stop_grace_period: 30s` cho mọi service Java (bằng mặc định `terminationGracePeriodSeconds` của Kubernetes) để consumer kịp commit offset và đóng kết nối.
+
+### Kết quả kiểm tra end-to-end (4 service × 2 bản sao, simulator chạy liên tục)
+
+| Kiểm tra | Kết quả |
+|---|---|
+| Prometheus thấy từng bản sao (`dns_sd_configs`) | 8 target cho 4 service đã scale, 19/19 service UP |
+| Leader outbox | Mỗi service đúng 1 bản sao `shop_outbox_relay_leader = 1` |
+| `docker stop` leader order-service | SIGTERM → nhả khóa sau ~1,1 giây → bản sao kia làm leader sau ~2,5 giây; JVM thoát sạch (exit 143) |
+| `docker kill` (SIGKILL) leader | Bản sao kia tiếp quản sau 17 giây (lý thuyết 15–32 giây) |
+| Trùng sự kiện qua 2 lần failover | 0 `eventId` trùng trên `order-events` |
+| SSE thông báo: gửi vào bản sao A, client nối vào A và B | 20/20 vòng, cả hai chiều, mỗi client nhận đúng 1 lần |
+| Đối chứng: tắt Redis | Bản sao A vẫn nhận, B **không** nhận (chứng minh bài kiểm tra phát hiện được lỗi), bật lại Redis → tự đăng ký lại kênh |
+| Chat hỗ trợ: tạo ticket + 2 tin nhắn ở A, nghe ở B | Hàng đợi B thấy ticket mới, B nhận 2 tin đúng thứ tự |
+| Dashboard analytics | Hai bản sao trả snapshot giống hệt nhau (tạm dừng simulator khi so); group `analytics-dashboard.<id>` không commit offset |
+| Tắt hết bản sao của review-service | `ServiceDown` firing sau `for: 3m`; `ServiceInstanceDown` bị Alertmanager inhibit |
+
+### Giới hạn còn lại
+
+- Mỗi topic có 3 partition: thêm bản sao chỉ tăng tốc tiêu thụ tới tối đa 3 consumer / group (bản sao thứ 2 với `concurrency=3` đã đủ 6 consumer – một nửa ngồi chờ, nhưng là dự phòng khi bản sao kia chết). Muốn xử lý song song hơn cần tăng `shop.kafka.partitions` (chỉ áp dụng cho topic mới tạo).
+- Schema vẫn do Hibernate `ddl-auto: update` quản lý; nhiều bản sao cùng khởi động trên phiên bản có thay đổi schema có thể tranh nhau – bước tiếp theo là Flyway.
+- Redis Pub/Sub giao "nhiều nhất một lần": bản sao đang khởi động lại lỡ tin, trình duyệt nối lại SSE và tải lại dữ liệu từ API.
+- `simulator-service` là công cụ tạo tải, luôn chạy **một** bản sao.
+- File `docker-compose.dev.yml` publish cổng 8080 của Gateway nên không `--scale api-gateway` được khi nạp file dev (Kubernetes không bị giới hạn này).
+
+### Thử
+
+```bash
+docker compose up -d --build
+docker compose up -d --scale order-service=2 --scale notification-service=2 --scale support-service=2 --scale analytics-service=2
+# Grafana → hàng "Nhiều bản sao": số bản sao theo service, bản sao nào đang gửi outbox
+docker stop shop-platform-order-service-1   # nếu nó là leader: bản sao còn lại tiếp quản outbox sau ~2 giây
+docker kill shop-platform-order-service-2   # chết đột ngột: tiếp quản khi khóa hết hạn (≤ 32 giây)
+docker compose up -d --scale order-service=1 ...   # thu nhỏ lại
+```

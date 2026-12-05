@@ -1,5 +1,9 @@
 package com.shop.helpdesk.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.shop.support.cluster.ClusterBroadcast;
+import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -8,6 +12,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,17 +24,32 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *   <li>kênh theo yêu cầu – khách và nhân viên đang mở cùng một yêu cầu nhận tin nhắn mới / thay đổi trạng thái;</li>
  *   <li>kênh hàng đợi – nhân viên CSKH nhận yêu cầu mới, tin nhắn mới của khách để cập nhật danh sách.</li>
  * </ul>
- * Chỉ đẩy sau khi transaction commit (xem {@code SupportService}). Một instance; khi scale ngang cần phát qua Kafka
- * (support-events) tới mọi instance.
+ * Chỉ đẩy sau khi transaction commit (xem {@code SupportService}).
+ * <p>
+ * Nhiều bản sao: khách và nhân viên của cùng một yêu cầu có thể nối vào hai bản sao khác nhau → mỗi lần đẩy được
+ * phát qua {@link ClusterBroadcast} (Redis Pub/Sub) tới mọi bản sao; bản sao nào giữ kết nối thì gửi xuống.
  */
 @Component
 public class SupportHub {
 
     private static final Logger log = LoggerFactory.getLogger(SupportHub.class);
     private static final long TIMEOUT_MS = Duration.ofMinutes(30).toMillis();
+    static final String CHANNEL = "support";
 
     private final Map<Long, List<SseEmitter>> tickets = new ConcurrentHashMap<>();
     private final List<SseEmitter> queue = new CopyOnWriteArrayList<>();
+    private final ClusterBroadcast broadcast;
+    private final ObjectMapper mapper;
+
+    public SupportHub(ClusterBroadcast broadcast, ObjectMapper mapper) {
+        this.broadcast = broadcast;
+        this.mapper = mapper;
+    }
+
+    @PostConstruct
+    void listen() {
+        broadcast.subscribe(CHANNEL, this::deliver);
+    }
 
     public SseEmitter subscribeTicket(long ticketId) {
         List<SseEmitter> list = tickets.computeIfAbsent(ticketId, id -> new CopyOnWriteArrayList<>());
@@ -45,14 +65,44 @@ public class SupportHub {
     }
 
     public void toTicket(long ticketId, String event, Object payload) {
-        List<SseEmitter> list = tickets.get(ticketId);
-        if (list != null) {
-            send(list, event, payload);
-        }
+        publish(ticketId, event, payload);
     }
 
     public void toQueue(String event, Object payload) {
-        send(queue, event, payload);
+        publish(null, event, payload);
+    }
+
+    /** ticketId null = kênh hàng đợi của nhân viên CSKH. */
+    private void publish(Long ticketId, String event, Object payload) {
+        try {
+            Map<String, Object> message = new LinkedHashMap<>();
+            message.put("ticketId", ticketId);
+            message.put("event", event);
+            message.put("data", payload);
+            broadcast.publish(CHANNEL, mapper.writeValueAsString(message));
+        } catch (Exception e) {
+            log.warn("Không phát được cập nhật hỗ trợ realtime: {}", e.getMessage());
+        }
+    }
+
+    /** Chạy ở MỌI bản sao: gửi cho các kết nối đang mở trên bản sao này. */
+    void deliver(String json) {
+        try {
+            JsonNode message = mapper.readTree(json);
+            String event = message.path("event").asText();
+            JsonNode data = message.get("data");
+            JsonNode ticketId = message.get("ticketId");
+            if (ticketId == null || ticketId.isNull()) {
+                send(queue, event, data);
+            } else {
+                List<SseEmitter> list = tickets.get(ticketId.asLong());
+                if (list != null) {
+                    send(list, event, data);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Thông điệp hỗ trợ realtime không hợp lệ: {}", e.getMessage());
+        }
     }
 
     public int connections() {

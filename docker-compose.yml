@@ -9,6 +9,9 @@ x-service: &service
     context: .
     dockerfile: docker/service.Dockerfile
   restart: unless-stopped
+  # Đủ thời gian tắt sạch (dừng ~20 Kafka consumer, commit offset, đóng pool) trước khi Docker SIGKILL;
+  # đo thực tế Docker Desktop chỉ chờ ~3,6 giây nếu không đặt. Bằng mặc định terminationGracePeriodSeconds của K8s.
+  stop_grace_period: 30s
   depends_on:
     postgres:
       condition: service_healthy
@@ -16,6 +19,22 @@ x-service: &service
       condition: service_completed_successfully
     kafka:
       condition: service_healthy
+
+# Service đẩy SSE (thông báo, chat hỗ trợ) chạy được nhiều bản sao nhờ Redis Pub/Sub (ClusterBroadcast)
+x-cluster-redis-env: &cluster-redis-env
+  REDIS_HOST: redis
+  REDIS_PASSWORD: ${REDIS_PASSWORD}
+  SHOP_CLUSTER_BROADCAST: redis
+
+x-cluster-redis-depends: &cluster-redis-depends
+  postgres:
+    condition: service_healthy
+  db-init:
+    condition: service_completed_successfully
+  kafka:
+    condition: service_healthy
+  redis:
+    condition: service_healthy
 
 x-service-env: &service-env
   KAFKA_BOOTSTRAP: kafka:9092
@@ -127,6 +146,7 @@ services:
       args:
         SERVICE: api-gateway
     restart: unless-stopped
+    stop_grace_period: 30s
     networks: [default, edge]
     environment:
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET chưa có trong .env – chạy scripts/init-env trước}
@@ -280,8 +300,9 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: notification-service
+    depends_on: *cluster-redis-depends
     environment:
-      <<: *service-env
+      <<: [*service-env, *cluster-redis-env]
       DB_URL: jdbc:postgresql://postgres:5432/notification_db
       # Alertmanager dùng cùng token này (secret alert_webhook_token)
       ALERT_WEBHOOK_TOKEN: ${ALERT_WEBHOOK_TOKEN:?ALERT_WEBHOOK_TOKEN chưa có trong .env – chạy scripts/init-env trước}
@@ -312,6 +333,7 @@ services:
       PAYMENT_FAILURE_THRESHOLD: ${PAYMENT_FAILURE_THRESHOLD:-5}
       # Khôi phục Dashboard từ snapshot trong CSDL thay vì đọc lại toàn bộ analytics-events khi khởi động
       DASHBOARD_SNAPSHOT_ENABLED: ${DASHBOARD_SNAPSHOT_ENABLED:-true}
+    # Mỗi bản sao dùng thư mục con theo hostname trong volume này (xem StreamsStateDirs)
     volumes:
       - streams-state:/tmp/kafka-streams
 
@@ -394,8 +416,9 @@ services:
       dockerfile: docker/service.Dockerfile
       args:
         SERVICE: support-service
+    depends_on: *cluster-redis-depends
     environment:
-      <<: *service-env
+      <<: [*service-env, *cluster-redis-env]
       DB_URL: jdbc:postgresql://postgres:5432/support_db
       SUPPORT_SLA_NORMAL: ${SUPPORT_SLA_NORMAL:-PT2H}
 

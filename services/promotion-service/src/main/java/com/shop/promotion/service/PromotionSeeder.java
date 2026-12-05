@@ -8,12 +8,13 @@ import com.shop.promotion.domain.VoucherRepository;
 import com.shop.promotion.web.PromotionDtos.FlashSaleItemRequest;
 import com.shop.promotion.web.PromotionDtos.FlashSaleRequest;
 import com.shop.promotion.web.PromotionDtos.VoucherRequest;
+import com.shop.support.cluster.ClusterLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -36,22 +37,34 @@ public class PromotionSeeder {
     private final FlashSaleRepository flashSales;
     private final CatalogItemRepository catalog;
     private final PromotionAdminService admin;
+    private final ClusterLock lock;
+    private final TransactionTemplate tx;
     private volatile boolean done;
 
     public PromotionSeeder(VoucherRepository vouchers, FlashSaleRepository flashSales, CatalogItemRepository catalog,
-                           PromotionAdminService admin) {
+                           PromotionAdminService admin, ClusterLock lock, TransactionTemplate tx) {
         this.vouchers = vouchers;
         this.flashSales = flashSales;
         this.catalog = catalog;
         this.admin = admin;
+        this.lock = lock;
+        this.tx = tx;
     }
 
+    /**
+     * Nhiều bản sao: mỗi lượt chỉ một bản sao seed (khóa lấy NGOÀI transaction để bản sao khác thấy ngay);
+     * lượt sau bản sao còn lại thấy dữ liệu đã có và dừng.
+     */
     @Scheduled(initialDelay = 20_000, fixedDelay = 30_000)
-    @Transactional
-    public void seed() {
+    public void scheduledSeed() {
         if (done) {
             return;
         }
+        lock.runIfFree("promotion-seed", Duration.ofMinutes(2), Duration.ofSeconds(25),
+                () -> tx.executeWithoutResult(status -> seed()));
+    }
+
+    void seed() {
         Instant now = Instant.now();
         Instant inAYear = now.plus(Duration.ofDays(365));
         if (vouchers.count() == 0) {

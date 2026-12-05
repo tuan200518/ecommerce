@@ -5,6 +5,7 @@ import com.shop.product.service.ProductService;
 import com.shop.product.web.ProductDtos.CategoryDto;
 import com.shop.product.web.ProductDtos.CategoryRequest;
 import com.shop.product.web.ProductDtos.ProductRequest;
+import com.shop.support.cluster.ClusterLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -13,6 +14,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.util.List;
 
 /**
@@ -27,8 +29,10 @@ public class DataSeeder implements ApplicationRunner {
 
     private final CategoryRepository categories;
     private final ProductService service;
+    private final ClusterLock lock;
 
-    public DataSeeder(CategoryRepository categories, ProductService service) {
+    public DataSeeder(CategoryRepository categories, ProductService service, ClusterLock lock) {
+        this.lock = lock;
         this.categories = categories;
         this.service = service;
     }
@@ -50,6 +54,11 @@ public class DataSeeder implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments args) {
+        // Nhiều bản sao khởi động cùng lúc: lần lượt từng bản sao; bản sao sau thấy dữ liệu đã có nên không tạo trùng
+        lock.runExclusively("product-seed", Duration.ofMinutes(5), this::seed);
+    }
+
+    void seed() {
         if (categories.count() > 0) {
             return;
         }

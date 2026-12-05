@@ -3,14 +3,48 @@
 groups:
   - name: shop-availability
     rules:
+      # Danh sách service phải luôn có ít nhất một bản sao. Prometheus tìm bản sao qua DNS (dns_sd_configs): service
+      # chết hết bản sao thì biến mất khỏi DNS → không còn target nào → "up == 0" không bao giờ xuất hiện. Phải so với
+      # danh sách mong đợi này. Thêm service mới → thêm một dòng.
+      - record: shop:expected_service:info
+        expr: |
+          label_replace(vector(1), "service", "api-gateway", "", "")
+          or label_replace(vector(1), "service", "auth-service", "", "")
+          or label_replace(vector(1), "service", "user-service", "", "")
+          or label_replace(vector(1), "service", "product-service", "", "")
+          or label_replace(vector(1), "service", "cart-service", "", "")
+          or label_replace(vector(1), "service", "order-service", "", "")
+          or label_replace(vector(1), "service", "inventory-service", "", "")
+          or label_replace(vector(1), "service", "payment-service", "", "")
+          or label_replace(vector(1), "service", "notification-service", "", "")
+          or label_replace(vector(1), "service", "analytics-service", "", "")
+          or label_replace(vector(1), "service", "simulator-service", "", "")
+          or label_replace(vector(1), "service", "fraud-service", "", "")
+          or label_replace(vector(1), "service", "loyalty-service", "", "")
+          or label_replace(vector(1), "service", "shipping-service", "", "")
+          or label_replace(vector(1), "service", "review-service", "", "")
+          or label_replace(vector(1), "service", "promotion-service", "", "")
+          or label_replace(vector(1), "service", "audit-service", "", "")
+          or label_replace(vector(1), "service", "support-service", "", "")
+          or label_replace(vector(1), "service", "recommendation-service", "", "")
+
       # for: 3m – khi docker compose up, 19 JVM cần 1–2,5 phút mới sẵn sàng; tránh báo động giả mỗi lần khởi động
       - alert: ServiceDown
-        expr: up{job="shop-services"} == 0
+        expr: shop:expected_service:info unless on (service) (up{job="shop-services"} == 1)
         for: 3m
         labels: { severity: critical }
         annotations:
-          summary: "Service {{ $labels.service }} không phản hồi"
-          description: "Prometheus không scrape được {{ $labels.instance }} trong hơn 3 phút."
+          summary: "Service {{ $labels.service }} không còn bản sao nào hoạt động"
+          description: "Không có bản sao nào của {{ $labels.service }} trả lời Prometheus trong hơn 3 phút."
+
+      # Một bản sao còn trong DNS nhưng không trả lời (JVM treo, quá tải) – các bản sao khác vẫn phục vụ
+      - alert: ServiceInstanceDown
+        expr: up{job="shop-services"} == 0
+        for: 3m
+        labels: { severity: warning }
+        annotations:
+          summary: "Một bản sao của {{ $labels.service }} không phản hồi ({{ $labels.instance }})"
+          description: "Prometheus không scrape được bản sao {{ $labels.instance }} trong hơn 3 phút."
 
       - alert: HighErrorRate
         expr: |
@@ -32,13 +66,31 @@ groups:
 
   - name: shop-messaging
     rules:
+      # Mọi bản sao đếm cùng một bảng → lấy max theo service, không cộng
       - alert: OutboxBacklog
-        expr: shop_outbox_pending > 100
+        expr: max by (application) (shop_outbox_pending) > 100
         for: 5m
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.application }}: {{ $value }} sự kiện outbox chưa gửi lên Kafka"
           description: "Outbox relay không theo kịp hoặc Kafka không nhận được message."
+
+      # Chỉ leader (khóa outbox-relay trong DB của service) gửi outbox. Không bản sao nào là leader mà vẫn có sự kiện chờ
+      # = không ai gửi (khóa kẹt, DB lỗi); hai leader cùng lúc = khóa hỏng.
+      - alert: OutboxRelayNoLeader
+        expr: |
+          (sum by (application) (shop_outbox_relay_leader) == 0)
+            and on (application) (max by (application) (shop_outbox_pending) > 0)
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.application }}: không bản sao nào đang gửi outbox lên Kafka"
+      - alert: OutboxRelayMultipleLeaders
+        expr: sum by (application) (shop_outbox_relay_leader) > 1
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.application }}: {{ $value }} bản sao cùng gửi outbox (có thể trùng / đảo thứ tự sự kiện)"
 
       - alert: MessagesInDeadLetterTopic
         expr: increase(shop_kafka_dlt_total[10m]) > 0
