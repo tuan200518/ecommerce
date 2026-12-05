@@ -34,9 +34,7 @@ bash deploy/gitops/argocd-up.sh
 - Argo CD: http://argocd.localhost:8000, tài khoản `admin`. Lấy mật khẩu bằng lệnh:
   `kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`
 
-**Package GHCR**: lần đầu CI đẩy ảnh, package mặc định là private. Có hai cách để cụm kéo được ảnh:
-- Đặt package public: GitHub → Packages → từng package → Package settings → Change visibility → Public.
-- Hoặc tạo Personal Access Token quyền `read:packages` rồi chạy `GHCR_TOKEN=<token> bash deploy/gitops/argocd-up.sh`. Script sẽ tạo Secret `ghcr-pull`.
+**Package GHCR**: repo này public, nên package do workflow đẩy lên cũng public. Đã kiểm tra: kéo manifest không cần đăng nhập trả 200, cụm kéo ảnh không cần Secret. Với repo private (hoặc khi package bị đặt private), cần tạo Personal Access Token quyền `read:packages` rồi chạy `GHCR_TOKEN=<token> bash deploy/gitops/argocd-up.sh`. Script sẽ tạo Secret `ghcr-pull`, mà chart đã khai báo sẵn trong `imagePullSecrets`.
 
 Nếu cụm đang chạy bằng `deploy/local/k3d-up.sh`, script sẽ gỡ hồ sơ release Helm nhưng **giữ nguyên tài nguyên**. Argo CD nhận quản lý và cuộn dần sang ảnh GHCR, website không bị gián đoạn. Sau đó `k3d-up.sh` sẽ từ chối chạy trên cụm này để helm và Argo CD không ghi đè lẫn nhau.
 

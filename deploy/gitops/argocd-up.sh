@@ -39,9 +39,17 @@ if [ -n "${GHCR_TOKEN:-}" ]; then
 fi
 
 echo "==> 3/5 Argo CD (chart $ARGOCD_CHART_VERSION)"
-# Chart OCI: không phụ thuộc "helm repo add/update" trên từng máy (--repo vẫn dò cache của repo trùng URL đã thêm)
-helm upgrade --install argocd oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGOCD_CHART_VERSION" \
-  -n argocd --create-namespace -f deploy/gitops/argocd/values.yaml --wait --timeout 10m
+# Chart OCI: không phụ thuộc "helm repo add/update" trên từng máy (--repo vẫn dò cache của repo trùng URL đã thêm).
+# Thử lại: ngay sau "k3d cluster start", ~20 JVM khởi động cùng lúc làm API server trả timeout (đo được 05/12).
+for attempt in 1 2 3 4 5; do
+  if helm upgrade --install argocd oci://ghcr.io/argoproj/argo-helm/argo-cd --version "$ARGOCD_CHART_VERSION" \
+       -n argocd --create-namespace -f deploy/gitops/argocd/values.yaml --wait --timeout 10m; then
+    break
+  fi
+  [ "$attempt" -lt 5 ] || { echo "Cài Argo CD thất bại 5 lần" >&2; exit 1; }
+  echo "    lần $attempt lỗi (API server bận?) – thử lại sau 30 giây"
+  sleep 30
+done
 
 echo "==> 4/5 Giao namespace '$NS' cho Argo CD"
 if helm status shop -n "$NS" >/dev/null 2>&1; then
@@ -65,12 +73,14 @@ kubectl patch --local -f deploy/gitops/apps/shop.yaml --type json -p "[$(IFS=,; 
   | kubectl apply -f - >/dev/null
 
 echo "    chờ Argo CD đồng bộ (lần đầu kéo ~20 ảnh từ GHCR, JVM khởi động 1–3 phút)..."
-# Chờ Synced TRƯỚC: lúc chưa đồng bộ, tài nguyên cũ (vd Deployment 0 bản sao) vẫn có thể được tính là Healthy
-if kubectl -n argocd wait application/shop --for=jsonpath='{.status.sync.status}'=Synced --timeout=10m >/dev/null \
+# Chờ Synced TRƯỚC: lúc chưa đồng bộ, tài nguyên cũ (vd Deployment 0 bản sao) vẫn có thể được tính là Healthy.
+# Đồng bộ chỉ xong khi đợt cuối được áp: 7 đợt × 1–2 phút trên laptop (đo ngày 05/12) → chờ tới WAIT_MINUTES.
+WAIT_MINUTES=${WAIT_MINUTES:-30}
+if kubectl -n argocd wait application/shop --for=jsonpath='{.status.sync.status}'=Synced --timeout="${WAIT_MINUTES}m" >/dev/null \
    && kubectl -n argocd wait application/shop --for=jsonpath='{.status.health.status}'=Healthy --timeout=10m >/dev/null; then
   echo "    shop: $(kubectl -n argocd get application shop -o jsonpath='{.status.sync.status} / {.status.health.status} @ {.status.sync.revisions[0]}')"
 else
-  echo "Chưa Healthy sau 15 phút – xem: kubectl -n argocd get application shop; kubectl -n $NS get pods" >&2
+  echo "Chưa Synced/Healthy sau thời gian chờ (Argo CD vẫn tiếp tục) – xem: kubectl -n argocd get application shop; kubectl -n $NS get pods" >&2
 fi
 
 cat <<EOF
