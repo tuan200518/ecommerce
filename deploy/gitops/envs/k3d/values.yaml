@@ -6,7 +6,7 @@
 image:
   registry: ghcr.io/tuan200518/ecommerce/
   prefix: ""
-  tag: sha-a5938e4
+  tag: sha-7423a0b
   pullPolicy: IfNotPresent
   # Chỉ cần khi package GHCR để private: deploy/gitops/argocd-up.sh tạo Secret này nếu có GHCR_TOKEN
   pullSecrets: [ghcr-pull]
